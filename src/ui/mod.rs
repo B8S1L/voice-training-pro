@@ -1,0 +1,453 @@
+//! Top-level layout and the main window chrome.
+
+pub mod harmonics;
+pub mod history_modal;
+pub mod pitch_view;
+pub mod playback;
+pub mod prompts_drawer;
+pub mod settings_drawer;
+pub mod sidebar;
+pub mod spectrogram;
+pub mod spectrum;
+pub mod widgets;
+
+use eframe::egui::{self, Align, Align2, Context, Layout, Pos2, Rect, RichText, Sense, Ui, UiBuilder, Vec2};
+
+use crate::app::{App, Drawer, View};
+use crate::dsp::{coaching_cue, hz_to_note, SPECTROGRAM_CEILINGS};
+use crate::themes::{alpha, Theme, THEMES};
+use pitch_view::PitchOverlay;
+use widgets::*;
+
+pub fn hz_or_dash(v: f32) -> String {
+    if v > 0.0 { format!("{v:.0}") } else { "—".into() }
+}
+
+pub fn khz(hz: f64) -> String {
+    if hz >= 1000.0 { format!("{}k", hz / 1000.0) } else { format!("{hz:.0}") }
+}
+
+pub fn region<R>(ui: &mut Ui, rect: Rect, id: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let mut child = ui.new_child(UiBuilder::new().max_rect(rect).id_salt(id).layout(Layout::top_down(Align::Min)));
+    child.set_clip_rect(rect.intersect(ui.clip_rect()));
+    add(&mut child)
+}
+
+fn panel(ui: &Ui, t: &Theme, rect: Rect) {
+    ui.painter().rect(rect, 12, t.card, stroke(1.0, t.line(1.0)), egui::StrokeKind::Inside);
+}
+
+pub fn draw(app: &mut App, ctx: &Context) {
+    let t = app.t();
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !app.confirm_wipe && app.error.is_none() {
+        app.drawer = None;
+    }
+    egui::CentralPanel::default().frame(egui::Frame::new().fill(t.bg)).show(ctx, |ui| {
+        let full = ui.max_rect();
+        let status = Rect::from_min_max(Pos2::new(full.left() + 14.0, full.bottom() - 22.0), Pos2::new(full.right() - 14.0, full.bottom()));
+        status_bar(app, ui, status);
+        let area = Rect::from_min_max(full.min + Vec2::new(14.0, 10.0), Pos2::new(full.right() - 14.0, status.top() - 4.0));
+        let narrow = area.width() < 1000.0;
+        let compact = area.height() < 760.0;
+
+        let header = Rect::from_min_size(area.min, Vec2::new(area.width(), 40.0));
+        region(ui, header, "header", |ui| header_bar(app, ui, narrow));
+
+        let read_h = if compact { 108.0 } else { 124.0 };
+        let reads = Rect::from_min_size(Pos2::new(area.left(), header.bottom() + 8.0), Vec2::new(area.width(), read_h));
+        panel(ui, t, reads);
+        readouts(app, ui, reads.shrink2(Vec2::new(16.0, if compact { 7.0 } else { 10.0 })));
+
+        let body = Rect::from_min_max(Pos2::new(area.left(), reads.bottom() + 10.0), area.max);
+        let play_top = if narrow {
+            // Keep the graph usable while leaving a hint of the cards below.
+            let main_h = (body.height() - 70.0).clamp(380.0, 620.0);
+            region(ui, body, "narrow-body", |ui| {
+                egui::ScrollArea::vertical().id_salt("narrow-scroll").auto_shrink(false).show(ui, |ui| {
+                    let (main, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), main_h), Sense::hover());
+                    main_column(app, ui, main);
+                    ui.add_space(10.0);
+                    sidebar::show_row(app, ui);
+                });
+            });
+            body.bottom()
+        } else {
+            let side_w = if body.width() < 1200.0 { 290.0 } else { 320.0 };
+            let side = Rect::from_min_max(Pos2::new(body.right() - side_w, body.top()), body.max);
+            region(ui, side, "sidebar", |ui| sidebar::show(app, ui));
+            let main = Rect::from_min_max(body.min, Pos2::new(side.left() - 10.0, body.bottom()));
+            main_column(app, ui, main)
+        };
+        drawers(app, ctx, body, play_top);
+    });
+    modals(app, ctx);
+}
+
+/// Graph above the playback bar. Returns the top of the playback bar.
+fn main_column(app: &mut App, ui: &mut Ui, main: Rect) -> f32 {
+    let t = app.t();
+    let play_h = playback::height(main.width());
+    let play = Rect::from_min_max(Pos2::new(main.left(), main.bottom() - play_h), main.max);
+    panel(ui, t, play);
+    region(ui, play.shrink2(Vec2::new(14.0, 10.0)), "playback", |ui| playback::show(app, ui));
+    let graph = Rect::from_min_max(main.min, Pos2::new(main.right(), play.top() - 10.0));
+    panel(ui, t, graph);
+    graph_card(app, ui, graph.shrink2(Vec2::new(12.0, 10.0)));
+    play.top()
+}
+
+fn header_bar(app: &mut App, ui: &mut Ui, narrow: bool) {
+    let t = app.t();
+    ui.horizontal_centered(|ui| {
+        brand_mark(ui, t);
+        if !narrow {
+            let (r, _) = ui.allocate_exact_size(Vec2::new(150.0, 36.0), Sense::hover());
+            ui.painter().text(r.left_top() + Vec2::new(0.0, 1.0), Align2::LEFT_TOP, "Voice Training Pro", sans(16.0), t.text);
+            ui.painter().text(r.left_bottom() - Vec2::new(0.0, 1.0), Align2::LEFT_BOTTOM, "VOCAL BIOFEEDBACK", sans(10.0), t.muted);
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let on = app.listening();
+            let (fill, fg) = if on { (alpha(t.bad, 0.2), t.bad) } else { (t.accent, t.on_accent) };
+            let label = if on { "Stop Listening" } else { "Start Listening" };
+            let b = egui::Button::new(RichText::new(label).color(fg).strong())
+                .fill(fill)
+                .stroke(stroke(1.0, if on { t.bad } else { t.accent }))
+                .corner_radius(16)
+                .min_size(Vec2::new(if narrow { 120.0 } else { 140.0 }, 32.0));
+            let r = ui.add(b);
+            if on {
+                let k = 0.5 + 0.5 * (app.time() * 2.6).sin();
+                ui.painter().rect_stroke(r.rect.expand(2.0 + 2.0 * k), 18, stroke(2.0, alpha(t.bad, 0.25 * k)), egui::StrokeKind::Outside);
+            }
+            if r.clicked() {
+                app.toggle_listening();
+            }
+            if pill(ui, t, "Settings", app.drawer == Some(Drawer::Settings)).on_hover_text("Open detection and output settings").clicked() {
+                app.toggle_drawer(Drawer::Settings);
+            }
+            if pill(ui, t, "Prompts", app.drawer == Some(Drawer::Prompts)).on_hover_text("Open practice prompts").clicked() {
+                app.toggle_drawer(Drawer::Prompts);
+            }
+            if ui.button("↻").on_hover_text("Rescan audio devices").clicked() {
+                app.refresh_devices();
+            }
+            let room = ui.available_width() - 16.0;
+            let w = (room * 0.58).clamp(60.0, 240.0);
+            let theme_w = (room - w).clamp(60.0, 170.0);
+            let current = app.input.and_then(|i| app.inputs.devices.get(i)).map_or("No input devices found".to_string(), |d| d.label.clone());
+            let mut pick = None;
+            ui.allocate_ui_with_layout(Vec2::new(w, 28.0), Layout::left_to_right(Align::Center), |ui| {
+                ui.set_max_width(w);
+                egui::ComboBox::from_id_salt("input")
+                    .width(w)
+                    .truncate()
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        for (i, d) in app.inputs.devices.iter().enumerate() {
+                            if ui.selectable_label(app.input == Some(i), &d.label).clicked() {
+                                pick = Some(i);
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("Microphone input");
+            });
+            if let Some(i) = pick {
+                app.select_input(i);
+            }
+            ui.allocate_ui_with_layout(Vec2::new(theme_w, 28.0), Layout::left_to_right(Align::Center), |ui| {
+                ui.set_max_width(theme_w);
+                egui::ComboBox::from_id_salt("theme").width(theme_w).truncate().selected_text(t.name).show_ui(ui, |ui| {
+                    for (i, th) in THEMES.iter().enumerate() {
+                        ui.selectable_value(&mut app.theme, i, th.name);
+                    }
+                });
+            });
+        });
+    });
+}
+
+fn readouts(app: &mut App, ui: &mut Ui, r: Rect) {
+    let t = app.t();
+    let band = app.bands.target();
+    let shown = app.shown;
+    let w = r.width();
+    let show_gauge = w > 860.0;
+    let pitch_w = 190.0;
+    let gauge_w = if show_gauge { 150.0 } else { 0.0 };
+    let rest = w - pitch_w - gauge_w;
+    let mut x = r.left();
+    let mut col = |cw: f32| {
+        let c = Rect::from_min_size(Pos2::new(x, r.top()), Vec2::new(cw, r.height()));
+        x += cw;
+        c
+    };
+    let c_pitch = col(pitch_w);
+    let c_gauge = col(gauge_w);
+    let c_note = col(rest * 0.27);
+    let c_voice = col(rest * 0.27);
+    let c_level = col(rest * 0.46);
+    for c in [c_note, c_voice, c_level] {
+        ui.painter().line_segment([c.left_top(), c.left_bottom()], stroke(1.0, t.line(1.0)));
+    }
+
+    region(ui, c_pitch, "r-pitch", |ui| {
+        section(ui, t, "Current pitch");
+        let (text, color, cue) = match shown {
+            Some(s) => {
+                let cue = coaching_cue(s.display_pitch, band.0, band.1);
+                let color = if cue == "In band" { t.good } else { t.bad };
+                (format!("{:.1}", s.display_pitch), color, cue)
+            }
+            None => ("—".into(), t.faint, ""),
+        };
+        ui.horizontal(|ui| {
+            let px = if r.height() < 100.0 { 32.0 } else { 38.0 };
+            ui.label(RichText::new(text).font(mono(px)).color(color));
+            mono_label(ui, "Hz", 12.0, t.muted);
+        });
+        let cc = if cue == "In band" { t.good } else if cue.starts_with("Slightly") { t.warn } else { t.bad };
+        ui.label(RichText::new(cue).size(12.0).color(cc)).on_hover_text("Where your pitch sits relative to the target band.");
+    });
+    if show_gauge {
+        region(ui, c_gauge, "r-gauge", |ui| app.gauge.show(ui, t, band, app.active_tone()));
+    }
+    region(ui, c_note.shrink2(Vec2::new(14.0, 0.0)), "r-note", |ui| {
+        section(ui, t, "Note");
+        ui.horizontal(|ui| match shown {
+            Some(s) => {
+                let (n, c) = hz_to_note(s.display_pitch);
+                mono_label(ui, n, 26.0, t.text);
+                mono_label(ui, format!("{c:+.0}¢"), 13.0, t.muted);
+            }
+            None => {
+                mono_label(ui, "—", 26.0, t.faint);
+            }
+        });
+        cents_meter(ui, t, &app.cents);
+    });
+    region(ui, c_voice.shrink2(Vec2::new(14.0, 0.0)), "r-voice", |ui| {
+        section(ui, t, "Voicing");
+        let live = app.latest.filter(|_| !app.replaying);
+        let (text, c, pulse) = match live {
+            _ if app.replaying => ("Replaying", t.accent, None),
+            Some(f) if f.voiced => ("Voiced", t.good, Some(app.time() * 5.0)),
+            Some(f) if f.gated => ("Unvoiced · quiet", t.muted, None),
+            Some(_) => ("Unvoiced", t.warn, None),
+            None => ("Idle", t.muted, None),
+        };
+        status_pill(ui, text, c, pulse);
+        let conf = match live {
+            Some(f) if !f.gated => format!("CONF {:.2}", f.confidence),
+            _ => "CONF —".into(),
+        };
+        mono_label(ui, conf, 11.0, t.muted);
+    });
+    region(ui, Rect::from_min_max(c_level.min + Vec2::new(14.0, 0.0), c_level.max), "r-level", |ui| {
+        section(ui, t, "Input level");
+        let db = match app.latest.filter(|_| !app.replaying) {
+            Some(f) => format!("{:.1} dBFS", f.dbfs.max(-99.9)),
+            None => "— dBFS".into(),
+        };
+        mono_label(ui, db, 18.0, t.text);
+        app.meter.show(ui, t, app.detection.gate);
+    });
+}
+
+fn graph_card(app: &mut App, ui: &mut Ui, r: Rect) {
+    let t = app.t();
+    let head = Rect::from_min_size(r.min, Vec2::new(r.width(), 30.0));
+    region(ui, head, "g-head", |ui| {
+        ui.horizontal_centered(|ui| {
+            let cur = View::ALL.iter().position(|v| *v == app.view).unwrap_or(0);
+            if let Some(i) = segmented(ui, t, &View::NAMES, cur) {
+                app.set_view(View::ALL[i]);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let label = if app.paused { "Resume" } else { "Pause" };
+                if ui.button(label).on_hover_text("Freeze the trace to inspect it. Stats keep recording.").clicked() {
+                    app.set_paused(!app.paused);
+                }
+                match app.view {
+                    View::Pitch => {
+                        toggle(ui, t, &mut app.pitch.log_scale, "Log scale");
+                        if ui.available_width() > 280.0 {
+                            legend(ui, "Tone", t.tone, true);
+                            legend(ui, "Out of target", t.bad, false);
+                            legend(ui, "In target", t.good, false);
+                        }
+                    }
+                    View::Spectrogram => {
+                        let s = &mut app.spectrogram;
+                        toggle(ui, t, &mut s.show_markers, "Markers").on_hover_text("Show F1, F2 and centroid on the spectrogram");
+                        let mut erb = s.erb;
+                        if toggle(ui, t, &mut erb, "ERB").on_hover_text("Perceptual ERB frequency spacing").changed() {
+                            s.set_axis(s.ceiling, erb);
+                        }
+                        let cur = SPECTROGRAM_CEILINGS.iter().position(|c| *c == s.ceiling).unwrap_or(2);
+                        ui.allocate_ui_with_layout(Vec2::new(110.0, 28.0), Layout::left_to_right(Align::Center), |ui| {
+                            if let Some(i) = segmented(ui, t, &["2k", "4k", "6k"], cur) {
+                                s.set_axis(SPECTROGRAM_CEILINGS[i], s.erb);
+                            }
+                        });
+                    }
+                    View::Harmonics => {}
+                }
+            });
+        });
+    });
+
+    let hint_h = if app.low_signal.is_some() { 20.0 } else { 0.0 };
+    let foot = Rect::from_min_max(Pos2::new(r.left(), r.bottom() - 26.0 - hint_h), Pos2::new(r.right(), r.bottom() - hint_h));
+    if let Some(h) = app.low_signal {
+        ui.painter().text(Pos2::new(r.left(), r.bottom()), Align2::LEFT_BOTTOM, h, sans(11.5), t.warn);
+    }
+    region(ui, foot, "g-foot", |ui| {
+        ui.horizontal_centered(|ui| {
+            let p = &app.phrases;
+            let tight = ui.available_width() < 760.0;
+            let text = if tight { format!("Phrases {} · {:.1}s", p.count, p.current) } else { format!("Phrases {} · {:.1}s · longest {:.1}s", p.count, p.current, p.longest) };
+            mono_label(ui, text, 11.0, t.muted)
+                .on_hover_text("Breath phrases and the length of the current voiced phrase");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ghost(ui, t, "Training", app.drawer == Some(Drawer::Training)).on_hover_text("Glide markers, target lock and session notes").clicked() {
+                    app.toggle_drawer(Drawer::Training);
+                }
+                toggle(ui, t, &mut app.spectrum.show_harmonics, "Harmonic markers").on_hover_text("Mark H1–H8 on the FFT spectrum strip");
+                if let Some((a, b)) = app.glide.markers().filter(|_| !tight) {
+                    mono_label(ui, format!("Glide {a:.0} → {b:.0} Hz"), 11.0, t.muted);
+                }
+            });
+        });
+    });
+
+    let well = Rect::from_min_max(Pos2::new(r.left(), head.bottom() + 6.0), Pos2::new(r.right(), foot.top() - 6.0));
+    let strip_h = if well.height() > 300.0 { 72.0 } else { 52.0 };
+    let strip = Rect::from_min_max(Pos2::new(well.left(), well.bottom() - strip_h), well.max);
+    let view = Rect::from_min_max(well.min, Pos2::new(well.right(), strip.top() - 4.0));
+    if view.height() > 60.0 {
+        match app.view {
+            View::Pitch => {
+                let o = PitchOverlay { bands: &app.bands, tone: app.active_tone(), glide: app.glide.markers() };
+                app.pitch.show(ui, t, view, &o);
+            }
+            View::Spectrogram => app.spectrogram.show(ui, t, view),
+            View::Harmonics => app.harmonics.show(ui, t, view),
+        }
+    }
+    app.spectrum.show(ui, t, strip);
+}
+
+fn legend(ui: &mut Ui, text: &str, c: egui::Color32, dash: bool) {
+    let g = ui.painter().layout_no_wrap(text.to_string(), sans(11.0), c);
+    let (r, _) = ui.allocate_exact_size(Vec2::new(g.size().x + 16.0, 16.0), Sense::hover());
+    let y = r.center().y;
+    if dash {
+        dashed(ui.painter(), Pos2::new(r.left(), y), Pos2::new(r.left() + 12.0, y), stroke(1.5, c), 3.0, 2.0);
+    } else {
+        ui.painter().circle_filled(Pos2::new(r.left() + 6.0, y), 3.5, c);
+    }
+    ui.painter().galley(Pos2::new(r.left() + 16.0, y - g.size().y / 2.0), g, c);
+}
+
+fn status_bar(app: &App, ui: &mut Ui, r: Rect) {
+    let t = app.t();
+    let p = ui.painter_at(r);
+    let mut right = r.right();
+    if let Some((h, bad)) = &app.health {
+        let b = p.text(Pos2::new(right, r.center().y), Align2::RIGHT_CENTER, h, sans(11.5), if *bad { t.bad } else { t.warn });
+        right = b.left() - 12.0;
+    }
+    let clip = p.with_clip_rect(Rect::from_min_max(r.min, Pos2::new(right, r.bottom())));
+    clip.text(r.left_center(), Align2::LEFT_CENTER, &app.status, sans(11.5), t.muted);
+}
+
+fn drawers(app: &mut App, ctx: &Context, body: Rect, play_top: f32) {
+    let Some(d) = app.drawer else { return };
+    let t = app.t();
+    let (title, rect) = match d {
+        Drawer::Prompts => {
+            let h = 320.0_f32.min((play_top - body.top()).max(200.0));
+            let bottom = play_top.max(body.top() + h);
+            ("Practice Prompts", Rect::from_min_max(Pos2::new(body.left(), bottom - h), Pos2::new(body.right(), bottom)))
+        }
+        other => {
+            let (title, w) = match other {
+                Drawer::Settings => ("Settings", 340.0),
+                Drawer::History => ("Recent Sessions", 360.0),
+                _ => ("Training", 340.0),
+            };
+            let w = f32::min(w, body.width());
+            (title, Rect::from_min_max(Pos2::new(body.right() - w, body.top()), body.max))
+        }
+    };
+    egui::Area::new(egui::Id::new("drawer")).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
+        ui.painter().rect(rect, 12, t.bg_alt, stroke(1.0, t.line(2.5)), egui::StrokeKind::Inside);
+        ui.allocate_rect(rect, Sense::click());
+        region(ui, rect.shrink(14.0), "drawer-body", |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(title).size(15.0).strong());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ghost(ui, t, "×", false).on_hover_text("Close").clicked() {
+                        app.drawer = None;
+                    }
+                    if d == Drawer::Prompts {
+                        if ghost(ui, t, "A+", false).on_hover_text("Larger text").clicked() {
+                            app.prompt_size = (app.prompt_size + 1.0).min(32.0);
+                        }
+                        if ghost(ui, t, "A−", false).on_hover_text("Smaller text").clicked() {
+                            app.prompt_size = (app.prompt_size - 1.0).max(11.0);
+                        }
+                    }
+                });
+            });
+            ui.separator();
+            match d {
+                Drawer::Prompts => prompts_drawer::show(app, ui),
+                Drawer::Settings => settings_drawer::settings(app, ui),
+                Drawer::History => history_modal::show(app, ui),
+                Drawer::Training => settings_drawer::training(app, ui),
+            }
+        });
+    });
+}
+
+fn modals(app: &mut App, ctx: &Context) {
+    let t = app.t();
+    if app.confirm_wipe {
+        let n = app.store.history.len();
+        let m = egui::Modal::new(egui::Id::new("wipe")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.heading("Delete saved data?");
+            ui.label(format!(
+                "Turning this off permanently deletes your saved settings, custom script and {n} saved session summar{}.",
+                if n == 1 { "y" } else { "ies" }
+            ));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if action(ui, t, "Cancel", false, true, 90.0).clicked() {
+                    app.resolve_wipe(false);
+                }
+                if action(ui, t, "Delete", true, true, 90.0).clicked() {
+                    app.resolve_wipe(true);
+                }
+            });
+        });
+        if m.should_close() {
+            app.resolve_wipe(false);
+        }
+    }
+    if let Some((title, msg)) = app.error.clone() {
+        let m = egui::Modal::new(egui::Id::new("error")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.heading(title);
+            ui.label(msg);
+            if ui.button("OK").clicked() {
+                app.error = None;
+            }
+        });
+        if m.should_close() {
+            app.error = None;
+        }
+    }
+}

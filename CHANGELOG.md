@@ -1,0 +1,38 @@
+# Changelog
+
+## [1.1.0] - 2026-12-28
+
+First release of the native Rust rewrite. It matches the feature set of the Python/Qt 1.1.0 prototype.
+
+### Parity with 1.1.0
+
+- **Pitch and level:** YIN pitch detection (50–500 Hz), adjustable confidence, median smoothing,
+  fricative rejection, and an RMS dBFS meter with noise gate and peak hold.
+- **Forest Moss theme:** deep pine surfaces with sage text and an emerald in-target colour, alongside
+  Midnight Studio, Cyberpunk Neon, Warm Analog and Clean Light.
+- **Spectrogram controls:** 2, 4 and 6 kHz ceilings, ERB spacing, gated silence, and optional F1, F2
+  and centroid markers.
+- **Histogram and stats:** bounded session statistics with a pitch histogram, intonation spread,
+  coaching cues and breath-phrase tracking.
+- **Pause and inspect:** freeze the Pitch, Spectrogram and Harmonics views and hover for values.
+  Switching views while paused keeps the frozen state.
+- **Replay:** 5, 10, 15 and 30 second replay from a 30-second in-memory buffer.
+- **Opt-in storage and CSV:** settings and session history are saved only when enabled, disabling asks
+  for confirmation, and CSV export contains metrics only.
+- **Drills:** reading passages, practice drills, a custom script, a phrase counter and Read → Hum →
+  Replay steps.
+- **Harmonics:** H1–H8 bars, the H1–H2 cue with its formant caveat, and optional markers on the FFT strip.
+- **Disconnect and overlap guards:** a 2-second microphone watchdog, a dropout counter, and mutual
+  exclusion between the reference tone and replay.
+- **Training:** target bands, Target Lock, glide markers, octave-jump guard and Copy Summary.
+
+### New in the Rust version
+
+- **Zero-allocation audio path:** the capture callback downmixes into a pre-allocated lock-free ring
+  buffer without locks or heap allocations.
+- **Memory wiping:** transfer, replay and recording buffers are zeroed when they are done.
+- **Pre-allocated analysis and graphics buffers** for FFTs, graph history and the spectrogram texture.
+- **Smoother pitch fill** that fades out at gaps in the trace.
+- **Responsive layout** that keeps Resonance visible at 1280×720 and stacks cards on narrow windows.
+- **Native PipeWire/PulseAudio device lists** with an ALSA fallback.
+- Compatible with the prototype's `settings.json` format.

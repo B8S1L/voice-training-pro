@@ -4,6 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/B8S1L/voice-training-pro/actions/workflows/ci.yml/badge.svg)](https://github.com/B8S1L/voice-training-pro/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/platform-Linux-lightgrey?logo=linux&logoColor=white)](#quick-install--run-linux)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-b8s1l-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/b8s1l)
 
 ## What It Is
 
@@ -186,6 +187,11 @@ Shortcuts are ignored while you type in a text box.
 - [Screenshots](docs/SCREENSHOTS.md)
 - [Packaging](packaging/README.md)
 - [Changelog](CHANGELOG.md)
+
+## Support
+
+Voice Training Pro is free to use. If it helps your practice and you'd like to support its development,
+you can [buy me a coffee](https://buymeacoffee.com/b8s1l).
 
 ## License
 

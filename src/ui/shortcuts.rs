@@ -77,8 +77,8 @@ pub fn show(app: &App, ui: &mut Ui) {
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         egui::Grid::new("shortcuts").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
             for (key, what) in SHORTCUTS {
-                mono_label(ui, key, 12.0, t.accent);
-                ui.label(RichText::new(what).size(12.5).color(t.text));
+                mono_label(ui, tr(key), 12.0, t.accent);
+                ui.label(RichText::new(tr(what)).size(12.5).color(t.text));
                 ui.end_row();
             }
         });

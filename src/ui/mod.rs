@@ -62,6 +62,7 @@ pub fn apply_zoom(app: &App, ctx: &Context) {
 }
 
 pub fn draw(app: &mut App, ctx: &Context) {
+    crate::i18n::set(app.language);
     let t = app.t();
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !app.confirm_wipe && app.error.is_none() {
         app.drawer = None;
@@ -130,18 +131,18 @@ fn header_bar(app: &mut App, ui: &mut Ui, narrow: bool) {
         if !narrow && width > 1100.0 {
             let (r, _) = ui.allocate_exact_size(Vec2::new(150.0, 36.0), Sense::hover());
             ui.painter().text(r.left_top() + Vec2::new(0.0, 1.0), Align2::LEFT_TOP, "Voice Training Pro", sans(16.0), t.text);
-            ui.painter().text(r.left_bottom() - Vec2::new(0.0, 1.0), Align2::LEFT_BOTTOM, "VOCAL BIOFEEDBACK", sans(10.0), t.muted);
+            ui.painter().text(r.left_bottom() - Vec2::new(0.0, 1.0), Align2::LEFT_BOTTOM, tr("VOCAL BIOFEEDBACK"), sans(10.0), t.muted);
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let on = app.listening();
             let (fill, fg) = if on { (alpha(t.bad, 0.2), t.bad) } else { (t.accent, t.on_accent) };
             let label = if on { "Stop Listening" } else { "Start Listening" };
-            let b = egui::Button::new(RichText::new(label).color(fg).strong())
+            let b = egui::Button::new(RichText::new(tr(label)).color(fg).strong())
                 .fill(fill)
                 .stroke(stroke(1.0, if on { t.bad } else { t.accent }))
                 .corner_radius(16)
                 .min_size(Vec2::new(if narrow { 120.0 } else { 140.0 }, 32.0));
-            let r = ui.add(b).on_hover_text("Start or stop listening (Space)");
+            let r = ui.add(b).on_hover_text(tr("Start or stop listening (Space)"));
             if on {
                 let k = 0.5 + 0.5 * (app.time() * 2.6).sin();
                 ui.painter().rect_stroke(r.rect.expand(2.0 + 2.0 * k), 18, stroke(2.0, alpha(t.bad, 0.25 * k)), egui::StrokeKind::Outside);
@@ -149,23 +150,23 @@ fn header_bar(app: &mut App, ui: &mut Ui, narrow: bool) {
             if r.clicked() {
                 app.toggle_listening();
             }
-            if width > 760.0 && pill(ui, t, "?", app.drawer == Some(Drawer::Shortcuts)).on_hover_text("Keyboard shortcuts (?)").clicked() {
+            if width > 760.0 && pill(ui, t, "?", app.drawer == Some(Drawer::Shortcuts)).on_hover_text(tr("Keyboard shortcuts (?)")).clicked() {
                 app.toggle_drawer(Drawer::Shortcuts);
             }
-            if pill(ui, t, "Settings", app.drawer == Some(Drawer::Settings)).on_hover_text("Open detection and output settings (S)").clicked() {
+            if pill(ui, t, "Settings", app.drawer == Some(Drawer::Settings)).on_hover_text(tr("Open detection and output settings (S)")).clicked() {
                 app.toggle_drawer(Drawer::Settings);
             }
-            if pill(ui, t, "Prompts", app.drawer == Some(Drawer::Prompts)).on_hover_text("Open practice prompts (O)").clicked() {
+            if pill(ui, t, "Prompts", app.drawer == Some(Drawer::Prompts)).on_hover_text(tr("Open practice prompts (O)")).clicked() {
                 app.toggle_drawer(Drawer::Prompts);
             }
-            if ui.button("↻").on_hover_text("Rescan audio devices").clicked() {
+            if ui.button("↻").on_hover_text(tr("Rescan audio devices")).clicked() {
                 app.refresh_devices();
             }
             let room = ui.available_width() - 16.0;
             let show_theme = room > 260.0;
             let w = if show_theme { (room * 0.58).clamp(60.0, 240.0) } else { room.clamp(60.0, 240.0) };
             let theme_w = (room - w).clamp(60.0, 170.0);
-            let current = app.input.and_then(|i| app.inputs.devices.get(i)).map_or("No input devices found".to_string(), |d| d.label.clone());
+            let current = app.input.and_then(|i| app.inputs.devices.get(i)).map_or(tr("No input devices found").to_string(), |d| d.label.clone());
             let mut pick = None;
             ui.allocate_ui_with_layout(Vec2::new(w, 28.0), Layout::left_to_right(Align::Center), |ui| {
                 ui.set_max_width(w);
@@ -181,7 +182,7 @@ fn header_bar(app: &mut App, ui: &mut Ui, narrow: bool) {
                         }
                     })
                     .response
-                    .on_hover_text("Microphone input");
+                    .on_hover_text(tr("Microphone input"));
             });
             if let Some(i) = pick {
                 app.select_input(i);
@@ -245,7 +246,7 @@ fn readouts(app: &mut App, ui: &mut Ui, r: Rect) {
             mono_label(ui, "Hz", 12.0, t.muted);
         });
         let cc = if cue == "In band" { t.good } else if cue.starts_with("Slightly") { t.warn } else { t.bad };
-        ui.label(RichText::new(cue).size(12.0).color(cc)).on_hover_text("Where your pitch sits relative to the target band.");
+        ui.label(RichText::new(tr(cue)).size(12.0).color(cc)).on_hover_text(tr("Where your pitch sits relative to the target band."));
     });
     if show_gauge {
         region(ui, c_gauge, "r-gauge", |ui| app.gauge.show(ui, t, band, app.active_tone()));
@@ -304,7 +305,7 @@ fn graph_card(app: &mut App, ui: &mut Ui, r: Rect) {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let label = if app.paused { "Resume" } else { "Pause" };
-                if ui.button(label).on_hover_text("Freeze the trace to inspect it. Stats keep recording. (P)").clicked() {
+                if ui.button(tr(label)).on_hover_text(tr("Freeze the trace to inspect it. Stats keep recording. (P)")).clicked() {
                     app.set_paused(!app.paused);
                 }
                 match app.view {
@@ -318,9 +319,9 @@ fn graph_card(app: &mut App, ui: &mut Ui, r: Rect) {
                     }
                     View::Spectrogram => {
                         let s = &mut app.spectrogram;
-                        toggle(ui, t, &mut s.show_markers, "Markers").on_hover_text("Show F1, F2 and centroid on the spectrogram");
+                        toggle(ui, t, &mut s.show_markers, "Markers").on_hover_text(tr("Show F1, F2 and centroid on the spectrogram"));
                         let mut erb = s.erb;
-                        if toggle(ui, t, &mut erb, "ERB").on_hover_text("Perceptual ERB frequency spacing").changed() {
+                        if toggle(ui, t, &mut erb, "ERB").on_hover_text(tr("Perceptual ERB frequency spacing")).changed() {
                             s.set_axis(s.ceiling, erb);
                         }
                         let cur = SPECTROGRAM_CEILINGS.iter().position(|c| *c == s.ceiling).unwrap_or(2);
@@ -332,7 +333,7 @@ fn graph_card(app: &mut App, ui: &mut Ui, r: Rect) {
                     }
                     View::Harmonics => {
                         toggle(ui, t, &mut app.harmonics.corrected, "Formant-corrected")
-                            .on_hover_text("Remove the estimated effect of F1 and F2 from H1–H2 (C)");
+                            .on_hover_text(tr("Remove the estimated effect of F1 and F2 from H1–H2 (C)"));
                     }
                 }
             });
@@ -342,22 +343,22 @@ fn graph_card(app: &mut App, ui: &mut Ui, r: Rect) {
     let hint_h = if app.low_signal.is_some() { 20.0 } else { 0.0 };
     let foot = Rect::from_min_max(Pos2::new(r.left(), r.bottom() - 26.0 - hint_h), Pos2::new(r.right(), r.bottom() - hint_h));
     if let Some(h) = app.low_signal {
-        ui.painter().text(Pos2::new(r.left(), r.bottom()), Align2::LEFT_BOTTOM, h, sans(11.5), t.warn);
+        ui.painter().text(Pos2::new(r.left(), r.bottom()), Align2::LEFT_BOTTOM, tr(h), sans(11.5), t.warn);
     }
     region(ui, foot, "g-foot", |ui| {
         ui.horizontal_centered(|ui| {
             let p = &app.phrases;
             let tight = ui.available_width() < 760.0;
-            let text = if tight { format!("Phrases {} · {:.1}s", p.count, p.current) } else { format!("Phrases {} · {:.1}s · longest {:.1}s", p.count, p.current, p.longest) };
+            let text = if tight { trf("Phrases {0} · {1}s", &[&p.count, &n1(p.current)]) } else { trf("Phrases {0} · {1}s · longest {2}s", &[&p.count, &n1(p.current), &n1(p.longest)]) };
             mono_label(ui, text, 11.0, t.muted)
-                .on_hover_text("Breath phrases and the length of the current voiced phrase");
+                .on_hover_text(tr("Breath phrases and the length of the current voiced phrase"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ghost(ui, t, "Training", app.drawer == Some(Drawer::Training)).on_hover_text("Glide markers, target lock and session notes").clicked() {
+                if ghost(ui, t, "Training", app.drawer == Some(Drawer::Training)).on_hover_text(tr("Glide markers, target lock and session notes")).clicked() {
                     app.toggle_drawer(Drawer::Training);
                 }
-                toggle(ui, t, &mut app.spectrum.show_harmonics, "Harmonic markers").on_hover_text("Mark H1–H8 on the FFT spectrum strip");
+                toggle(ui, t, &mut app.spectrum.show_harmonics, "Harmonic markers").on_hover_text(tr("Mark H1–H8 on the FFT spectrum strip"));
                 if let Some((a, b)) = app.glide.markers().filter(|_| !tight) {
-                    mono_label(ui, format!("Glide {a:.0} → {b:.0} Hz"), 11.0, t.muted);
+                    mono_label(ui, trf("Glide {0} → {1} Hz", &[&n0(a), &n0(b)]), 11.0, t.muted);
                 }
             });
         });
@@ -381,7 +382,7 @@ fn graph_card(app: &mut App, ui: &mut Ui, r: Rect) {
 }
 
 fn legend(ui: &mut Ui, text: &str, c: egui::Color32, dash: bool) {
-    let g = ui.painter().layout_no_wrap(text.to_string(), sans(11.0), c);
+    let g = ui.painter().layout_no_wrap(tr(text).to_string(), sans(11.0), c);
     let (r, _) = ui.allocate_exact_size(Vec2::new(g.size().x + 16.0, 16.0), Sense::hover());
     let y = r.center().y;
     if dash {
@@ -429,16 +430,16 @@ fn drawers(app: &mut App, ctx: &Context, body: Rect, play_top: f32) {
         ui.allocate_rect(rect, Sense::click());
         region(ui, rect.shrink(14.0), "drawer-body", |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(title).size(15.0).strong());
+                ui.label(RichText::new(tr(title)).size(15.0).strong());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ghost(ui, t, "×", false).on_hover_text("Close").clicked() {
+                    if ghost(ui, t, "×", false).on_hover_text(tr("Close")).clicked() {
                         app.drawer = None;
                     }
                     if d == Drawer::Prompts {
-                        if ghost(ui, t, "A+", false).on_hover_text("Larger text").clicked() {
+                        if ghost(ui, t, "A+", false).on_hover_text(tr("Larger text")).clicked() {
                             app.prompt_size = (app.prompt_size + 1.0).min(32.0);
                         }
-                        if ghost(ui, t, "A−", false).on_hover_text("Smaller text").clicked() {
+                        if ghost(ui, t, "A−", false).on_hover_text(tr("Smaller text")).clicked() {
                             app.prompt_size = (app.prompt_size - 1.0).max(11.0);
                         }
                     }
@@ -462,11 +463,12 @@ fn modals(app: &mut App, ctx: &Context) {
         let n = app.store.history.len();
         let m = egui::Modal::new(egui::Id::new("wipe")).show(ctx, |ui| {
             ui.set_width(380.0);
-            ui.heading("Delete saved data?");
-            ui.label(format!(
-                "Turning this off permanently deletes your saved settings, custom script and {n} saved session summar{}.",
-                if n == 1 { "y" } else { "ies" }
-            ));
+            ui.heading(tr("Delete saved data?"));
+            ui.label(if n == 1 {
+                tr("Turning this off permanently deletes your saved settings, custom script and 1 saved session summary.").to_string()
+            } else {
+                trf("Turning this off permanently deletes your saved settings, custom script and {0} saved session summaries.", &[&n])
+            });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if action(ui, t, "Cancel", false, true, 90.0).clicked() {
@@ -486,7 +488,7 @@ fn modals(app: &mut App, ctx: &Context) {
             ui.set_width(380.0);
             ui.heading(title);
             ui.label(msg);
-            if ui.button("OK").clicked() {
+            if ui.button(tr("OK")).clicked() {
                 app.error = None;
             }
         });

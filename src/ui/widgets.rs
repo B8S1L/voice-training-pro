@@ -7,6 +7,7 @@ use eframe::egui::{
     StrokeKind, Ui, Vec2,
 };
 
+pub use crate::i18n::{n0, n1, tr, trf};
 use crate::dsp::{SessionStats, HISTOGRAM_BINS, PITCH_MAX, PITCH_MIN};
 use crate::themes::{alpha, mix, Theme};
 
@@ -45,14 +46,14 @@ pub fn card<R>(ui: &mut Ui, t: &Theme, pad: i8, add: impl FnOnce(&mut Ui) -> R) 
 
 /// Short label formatted on the stack.
 pub struct Label {
-    buf: [u8; 64],
+    buf: [u8; 96],
     len: usize,
 }
 
 impl Label {
     pub fn new(args: std::fmt::Arguments) -> Self {
         use std::fmt::Write;
-        let mut l = Self { buf: [0; 64], len: 0 };
+        let mut l = Self { buf: [0; 96], len: 0 };
         let _ = l.write_fmt(args);
         l
     }
@@ -61,7 +62,7 @@ impl Label {
     }
     pub fn uppercase(text: &str) -> Self {
         use std::fmt::Write;
-        let mut l = Self { buf: [0; 64], len: 0 };
+        let mut l = Self { buf: [0; 96], len: 0 };
         for c in text.chars().flat_map(char::to_uppercase) {
             if l.write_char(c).is_err() {
                 break;
@@ -90,7 +91,7 @@ pub(crate) use label;
 
 pub fn time_tick(s: i32) -> &'static str {
     match s {
-        0 => "now",
+        0 => tr("now"),
         2 => "-2s",
         4 => "-4s",
         6 => "-6s",
@@ -107,7 +108,7 @@ fn mesh(vertices: usize, indices: usize) -> Mesh {
 }
 
 pub fn section(ui: &mut Ui, t: &Theme, text: &str) -> Response {
-    ui.label(RichText::new(Label::uppercase(text).as_str()).font(sans(10.5)).color(t.muted).strong())
+    ui.label(RichText::new(Label::uppercase(tr(text)).as_str()).font(sans(10.5)).color(t.muted).strong())
 }
 
 pub fn mono_label(ui: &mut Ui, text: impl Into<String>, px: f32, c: Color32) -> Response {
@@ -115,21 +116,22 @@ pub fn mono_label(ui: &mut Ui, text: impl Into<String>, px: f32, c: Color32) -> 
 }
 
 pub fn muted(ui: &mut Ui, t: &Theme, text: impl Into<String>) -> Response {
-    ui.label(RichText::new(text).color(t.muted))
+    let text: String = text.into();
+    ui.label(RichText::new(tr(&text)).color(t.muted))
 }
 
 pub fn ghost(ui: &mut Ui, t: &Theme, text: &str, on: bool) -> Response {
     let color = if on { t.accent } else { t.muted };
-    ui.add(egui::Button::new(RichText::new(text).color(color).size(12.0)).frame(false))
+    ui.add(egui::Button::new(RichText::new(tr(text)).color(color).size(12.0)).frame(false))
 }
 
 pub fn pill(ui: &mut Ui, t: &Theme, text: &str, on: bool) -> Response {
     let (fill, fg, line) = if on { (alpha(t.accent, 0.18), t.accent, alpha(t.accent, 0.7)) } else { (t.control, t.text, t.line(1.5)) };
-    ui.add(egui::Button::new(RichText::new(text).color(fg).size(12.0)).fill(fill).stroke(stroke(1.0, line)).corner_radius(12))
+    ui.add(egui::Button::new(RichText::new(tr(text)).color(fg).size(12.0)).fill(fill).stroke(stroke(1.0, line)).corner_radius(12))
 }
 
 pub fn action(ui: &mut Ui, t: &Theme, text: &str, danger: bool, enabled: bool, width: f32) -> Response {
-    let mut b = egui::Button::new(RichText::new(text).color(if danger { t.bad } else { t.text }));
+    let mut b = egui::Button::new(RichText::new(tr(text)).color(if danger { t.bad } else { t.text }));
     if danger {
         b = b.fill(alpha(t.bad, 0.16)).stroke(stroke(1.0, alpha(t.bad, 0.6)));
     }
@@ -150,7 +152,7 @@ pub fn segmented(ui: &mut Ui, t: &Theme, options: &[&str], current: usize) -> Op
                 ui.spacing_mut().button_padding = Vec2::new(8.0, 3.0);
                 for (i, o) in options.iter().enumerate() {
                     let on = i == current;
-                    let b = egui::Button::new(RichText::new(*o).size(12.0).color(if on { t.accent } else { t.text }))
+                    let b = egui::Button::new(RichText::new(tr(o)).size(12.0).color(if on { t.accent } else { t.text }))
                         .fill(if on { alpha(t.accent, 0.16) } else { Color32::TRANSPARENT })
                         .stroke(if on { stroke(1.0, alpha(t.accent, 0.6)) } else { Stroke::NONE })
                         .corner_radius(6);
@@ -164,7 +166,7 @@ pub fn segmented(ui: &mut Ui, t: &Theme, options: &[&str], current: usize) -> Op
 }
 
 pub fn toggle(ui: &mut Ui, t: &Theme, value: &mut bool, text: &str) -> Response {
-    let galley = ui.painter().layout_no_wrap(text.to_string(), sans(12.5), t.text);
+    let galley = ui.painter().layout_no_wrap(tr(text).to_string(), sans(12.5), t.text);
     let size = Vec2::new(38.0 + galley.size().x, 22.0_f32.max(galley.size().y));
     let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
     if resp.clicked() {
@@ -198,11 +200,11 @@ pub fn param(
         let w = ui.available_width();
         let readout = match fmt.strip_prefix(".2") {
             Some(unit) => format!("{:.2}{unit}", *value),
-            None => format!("{:.0}{}", *value, &fmt[2..]),
+            None => format!("{:.0}{}", *value, tr(&fmt[2..])),
         };
         ui.spacing_mut().interact_size.y = 15.0;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(name).size(12.0).color(t.muted));
+            ui.label(RichText::new(tr(name)).size(12.0).color(t.muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| mono_label(ui, readout, 11.5, t.text));
         });
         let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(w, 16.0), Sense::click_and_drag());
@@ -305,7 +307,7 @@ pub fn brand_mark(ui: &mut Ui, t: &Theme) {
 }
 
 pub fn status_pill(ui: &mut Ui, text: &str, c: Color32, pulse: Option<f32>) {
-    let g = ui.painter().layout_no_wrap(Label::uppercase(text).as_str().into(), mono(11.0), c);
+    let g = ui.painter().layout_no_wrap(Label::uppercase(tr(text)).as_str().into(), mono(11.0), c);
     let (r, _) = ui.allocate_exact_size(Vec2::new(g.size().x + 34.0, 26.0), Sense::hover());
     let p = ui.painter();
     p.rect(r, 13, alpha(c, 0.13), stroke(1.0, alpha(c, 0.5)), StrokeKind::Inside);
@@ -486,7 +488,7 @@ impl ProgressRing {
             arc(p, c, rad, a0, a0 - TAU * f, stroke(8.0, col));
         }
         p.text(c - Vec2::new(0.0, 5.0), Align2::CENTER_CENTER, label.unwrap_or("—"), mono(14.0), if label.is_some() { col } else { t.muted });
-        p.text(c + Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, "TARGET", sans(9.0), t.muted);
+        p.text(c + Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, tr("TARGET"), sans(9.0), t.muted);
     }
 }
 
@@ -596,7 +598,7 @@ pub fn histogram(ui: &mut Ui, t: &Theme, bars: &[u64; HIST_BARS], median: f64, b
             p.add(m);
         }
     } else {
-        p.text(r.center(), Align2::CENTER_CENTER, "No voiced audio yet", sans(11.0), t.faint);
+        p.text(r.center(), Align2::CENTER_CENTER, tr("No voiced audio yet"), sans(11.0), t.faint);
     }
     for (hz, name) in [(50.0, "50"), (100.0, "100"), (200.0, "200"), (300.0, "300"), (500.0, "500")] {
         let x = x_of(hz).clamp(outer.left() + 10.0, outer.right() - 10.0);

@@ -17,6 +17,7 @@ microphone ─▶ cpal callback ─▶ lock-free SPSC ring ─▶ DSP worker ─
 | `src/training.rs` | Target bands, glide markers, drill stepper, history rows and progress metrics |
 | `src/prompts.rs` | Passages, drills and phrase splitting |
 | `src/storage.rs` | Opt-in JSON settings and history |
+| `src/i18n.rs` | Interface translations, keyed by the English text |
 | `src/themes.rs` | The five colour themes |
 | `src/ui/` | egui layout and custom-painted views |
 | `src/main.rs` | Window setup and the eframe entry point |

@@ -1273,6 +1273,8 @@ pub struct Summary {
     pub target_high_hz: f64,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub ended_at: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub notes: String,
 }
 
 fn r2(v: f64) -> f64 {
@@ -1461,6 +1463,7 @@ impl SessionStats {
             target_low_hz: low,
             target_high_hz: high,
             ended_at: String::new(),
+            notes: String::new(),
         }
     }
     pub fn export_csv(&self, path: &Path, low: f64, high: f64) -> std::io::Result<()> {

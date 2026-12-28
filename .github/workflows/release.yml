@@ -11,11 +11,19 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  package:
+  linux:
     # An older base keeps the AppImage usable on more distributions.
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check version
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          test "v$version" = "$GITHUB_REF_NAME"
+
+      - name: Read changelog
+        run: packaging/release-notes.sh "$GITHUB_REF_NAME" > /dev/null
 
       - name: Install audio and graphics system packages
         run: |
@@ -27,11 +35,6 @@ jobs:
 
       - name: Install Rust
         run: rustup update stable && rustup default stable
-
-      - name: Check version
-        run: |
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
-          test "v$version" = "$GITHUB_REF_NAME"
 
       - name: Test
         run: cargo test --locked
@@ -48,9 +51,57 @@ jobs:
           cp target/release/voice-training-pro README.md LICENSE packaging/voice-training-pro.desktop packaging/voice-training-pro.svg "$name/"
           tar -czf "dist/$name.tar.gz" "$name"
           packaging/appimage/build-appimage.sh target/release/voice-training-pro dist
-          (cd dist && sha256sum -- *.tar.gz *.AppImage > SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: rustup update stable && rustup default stable
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $name = "voice-training-pro-$version-x86_64-windows"
+          New-Item -ItemType Directory -Force -Path dist, $name | Out-Null
+          Copy-Item target/release/voice-training-pro.exe, README.md, LICENSE -Destination $name
+          Compress-Archive -Path $name -DestinationPath "dist/$name.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+
+  publish:
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Voice Training Pro $GITHUB_REF_NAME" --generate-notes
+        run: |
+          notes="$RUNNER_TEMP/notes.md"
+          packaging/release-notes.sh "$GITHUB_REF_NAME" > "$notes"
+          printf '\n## Downloads\n\n- **Linux AppImage:** `chmod +x VoiceTrainingPro-*.AppImage && ./VoiceTrainingPro-*.AppImage`\n- **Linux tarball:** extract it and run `./voice-training-pro`.\n- **Windows:** extract the zip and run `voice-training-pro.exe`.\n' >> "$notes"
+          (cd dist && sha256sum -- *.tar.gz *.AppImage *.zip > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Voice Training Pro $GITHUB_REF_NAME" --notes-file "$notes"

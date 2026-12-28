@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use eframe::egui;
 use voice_training_pro::{app, themes, ui};
 
@@ -32,11 +34,32 @@ impl eframe::App for Window {
     }
 }
 
+/// The brand mark as a window icon.
+fn icon() -> egui::IconData {
+    const N: usize = 64;
+    let mut rgba = vec![0u8; N * N * 4];
+    let bars = [8.0, 16.0, 22.0, 13.0, 7.0];
+    for y in 0..N {
+        for x in 0..N {
+            let (fx, fy) = ((x as f32 + 0.5) / 2.0, (y as f32 + 0.5) / 2.0);
+            let (cx, cy) = (fx.clamp(8.0, 24.0), fy.clamp(8.0, 24.0));
+            if (fx - cx).hypot(fy - cy) > 8.0 {
+                continue;
+            }
+            let bar = bars.iter().enumerate().any(|(i, h)| (fx - (7.0 + i as f32 * 4.5)).abs() <= 1.1 && (fy - 16.0).abs() <= h / 2.0);
+            let c = if bar { [255, 255, 255, 255] } else { [0x4f, 0x8c, 0xff, 255] };
+            rgba[(y * N + x) * 4..][..4].copy_from_slice(&c);
+        }
+    }
+    egui::IconData { rgba, width: N as u32, height: N as u32 }
+}
+
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Voice Training Pro")
             .with_app_id("voice-training-pro")
+            .with_icon(icon())
             .with_inner_size([1440.0, 900.0])
             .with_min_inner_size([760.0, 600.0]),
         persist_window: false,

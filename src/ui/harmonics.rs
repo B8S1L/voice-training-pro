@@ -3,6 +3,7 @@
 use eframe::egui::{Align2, Pos2, Rect, Sense, StrokeKind, Ui, Vec2};
 
 use super::widgets::{ease, label, mono, sans, stroke, vgradient};
+use crate::i18n::{tr, trf};
 use crate::dsp::{corrected_cue, harmonic_cue, hz_to_note, Harmonics, HARMONIC_COUNT, HARMONIC_FLOOR_DB};
 use crate::themes::{alpha, mix, Theme};
 
@@ -104,20 +105,20 @@ impl HarmonicsView {
             let name = if fixed { "H1*–H2*" } else { "H1–H2" };
             let r = p.text(Pos2::new(plot.left(), hy), Align2::LEFT_CENTER, format!("{name}  {v:+.1} dB"), mono(12.5), t.text);
             let cue = if fixed { corrected_cue(v) } else { harmonic_cue(v) };
-            let g = p.layout_no_wrap(cue.into(), sans(12.0), t.accent);
+            let g = p.layout_no_wrap(tr(cue).into(), sans(12.0), t.accent);
             let pill = Rect::from_min_size(Pos2::new(r.right() + 12.0, hy - 10.0), Vec2::new(g.size().x + 16.0, 20.0));
             p.rect_filled(pill, 10, alpha(t.accent, 0.14));
             p.galley(pill.center() - g.size() / 2.0, g, t.accent);
             if self.corrected && plot.right() - pill.right() > 250.0 {
-                let note = if fixed { format!("raw {:+.1} dB", self.data.h1_h2_db) } else { "no formant estimate".into() };
+                let note = if fixed { trf("raw {0} dB", &[&format!("{:+.1}", self.data.h1_h2_db)]) } else { tr("no formant estimate").into() };
                 p.text(Pos2::new(pill.right() + 12.0, hy), Align2::LEFT_CENTER, note, mono(10.5), t.muted);
             }
         } else {
             p.text(Pos2::new(plot.left(), hy), Align2::LEFT_CENTER, "H1–H2  —", mono(12.5), t.faint);
         }
         let (text, tip) = if self.corrected { (CORRECTED_CAVEAT, CORRECTED_TIP) } else { (CAVEAT, CAVEAT_TIP) };
-        let cav = p.text(Pos2::new(plot.left(), rect.top() + 40.0), Align2::LEFT_CENTER, text, sans(10.5), t.muted);
-        ui.interact(cav.expand(2.0), ui.id().with("caveat"), Sense::hover()).on_hover_text(tip);
+        let cav = p.text(Pos2::new(plot.left(), rect.top() + 40.0), Align2::LEFT_CENTER, tr(text), sans(10.5), t.muted);
+        ui.interact(cav.expand(2.0), ui.id().with("caveat"), Sense::hover()).on_hover_text(tr(tip));
 
         for (db, name) in [(0.0, "0"), (-20.0, "-20"), (-40.0, "-40"), (-60.0, "-60")] {
             let y = y_of(db);
@@ -153,7 +154,7 @@ impl HarmonicsView {
         }
 
         if !self.active && self.presence < 0.3 {
-            let g = p.layout_no_wrap("No voiced sound".into(), sans(13.0), t.muted);
+            let g = p.layout_no_wrap(tr("No voiced sound").into(), sans(13.0), t.muted);
             let badge = Rect::from_center_size(plot.center(), Vec2::new(g.size().x + 24.0, 28.0));
             p.rect_filled(badge, 6, alpha(t.inset, 0.92));
             p.galley(badge.center() - g.size() / 2.0, g, t.muted);
@@ -169,7 +170,7 @@ impl HarmonicsView {
                 p.galley(r.min + Vec2::new(7.0, 5.0), g, t.text);
             }
             None => {
-                p.text(Pos2::new(plot.right(), hy), Align2::RIGHT_CENTER, "dB relative to H1", sans(11.0), t.muted);
+                p.text(Pos2::new(plot.right(), hy), Align2::RIGHT_CENTER, tr("dB relative to H1"), sans(11.0), t.muted);
             }
         }
     }

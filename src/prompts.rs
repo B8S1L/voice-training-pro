@@ -17,7 +17,7 @@ pub const DRILL_CUES: [&str; 3] = ["Read the phrase aloud in your target voice."
 pub const CUSTOM_PLACEHOLDER: &str = "Type or paste your own practice script here. It stays in memory for this session only.";
 
 pub fn builtin(i: usize) -> Option<(&'static str, &'static str)> {
-    PASSAGES.iter().chain(DRILLS.iter()).nth(i).copied()
+    PASSAGES.iter().chain(DRILLS.iter()).nth(i).map(|&(title, text)| (crate::i18n::trs(title), crate::i18n::trs(text)))
 }
 
 pub fn tab_title(i: usize) -> &'static str {

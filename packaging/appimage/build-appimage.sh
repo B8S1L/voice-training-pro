@@ -26,8 +26,9 @@ install -Dm644 "$root/packaging/$app.desktop" "$appdir/usr/share/applications/$a
 install -Dm644 "$root/packaging/$app.svg" "$appdir/usr/share/icons/hicolor/scalable/apps/$app.svg"
 install -Dm644 "$root/LICENSE" "$appdir/usr/share/licenses/$app/LICENSE"
 cp "$root/packaging/$app.desktop" "$appdir/$app.desktop"
-cp "$root/packaging/$app.svg" "$appdir/$app.svg"
-ln -s "$app.svg" "$appdir/.DirIcon"
+install -Dm644 "$root/packaging/$app.png" "$appdir/usr/share/icons/hicolor/256x256/apps/$app.png"
+cp "$root/packaging/$app.png" "$appdir/$app.png"
+ln -s "$app.png" "$appdir/.DirIcon"
 
 cat > "$appdir/AppRun" <<RUN
 #!/bin/sh

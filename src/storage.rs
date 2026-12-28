@@ -12,20 +12,31 @@ use crate::dsp::Summary;
 const APP_DIR: &str = "voice-training-pro";
 const SETTINGS_FILE: &str = "settings.json";
 pub const HISTORY_LIMIT: usize = 50;
+pub const NOTES_LIMIT: usize = 300;
 
-fn xdg(var: &str, fallback: &str) -> PathBuf {
-    match std::env::var_os(var) {
-        Some(v) if !v.is_empty() => PathBuf::from(v),
-        _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(fallback),
+fn env_dir(var: &str) -> Option<PathBuf> {
+    std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+fn base_dir(xdg: &str, fallback: &str, windows: &str) -> PathBuf {
+    if let Some(d) = env_dir(xdg) {
+        return d;
     }
+    if cfg!(windows) {
+        if let Some(d) = env_dir(windows) {
+            return d;
+        }
+        return env_dir("USERPROFILE").unwrap_or_default().join("AppData").join("Roaming");
+    }
+    env_dir("HOME").unwrap_or_default().join(fallback)
 }
 
 pub fn config_dir() -> PathBuf {
-    xdg("XDG_CONFIG_HOME", ".config").join(APP_DIR)
+    base_dir("XDG_CONFIG_HOME", ".config", "APPDATA").join(APP_DIR)
 }
 
 pub fn export_dir() -> PathBuf {
-    xdg("XDG_DATA_HOME", ".local/share").join(APP_DIR).join("exports")
+    base_dir("XDG_DATA_HOME", ".local/share", "LOCALAPPDATA").join(APP_DIR).join("exports")
 }
 
 /// Same layout as the Python version's settings.json.
@@ -55,6 +66,7 @@ pub struct Settings {
     pub ignore_bleed: bool,
     pub replay_retention: f64,
     pub ui_scale: f64,
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -83,6 +95,7 @@ impl Default for Settings {
             ignore_bleed: true,
             replay_retention: 300.0,
             ui_scale: 1.0,
+            language: String::new(),
         }
     }
 }
@@ -149,6 +162,12 @@ impl SettingsStore {
         }
     }
 
+    pub fn set_session_notes(&mut self, i: usize, notes: &str) -> bool {
+        let Some(s) = self.history.get_mut(i) else { return false };
+        s.notes = notes.trim().chars().take(NOTES_LIMIT).collect();
+        true
+    }
+
     pub fn clear_history(&mut self) {
         self.history.clear();
     }
@@ -187,6 +206,32 @@ impl SettingsStore {
 }
 
 /// Local wall-clock time as (year, month, day, hour, minute, second).
+#[cfg(windows)]
+pub fn local_now() -> (i32, u32, u32, u32, u32, u32) {
+    #[repr(C)]
+    #[derive(Default)]
+    struct SystemTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        millis: u16,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLocalTime(out: *mut SystemTime);
+    }
+    let mut t = SystemTime::default();
+    // SAFETY: the pointer is valid for the duration of the call.
+    unsafe { GetLocalTime(&mut t) };
+    (t.year as i32, t.month as u32, t.day as u32, t.hour as u32, t.minute as u32, t.second as u32)
+}
+
+/// Local wall-clock time as (year, month, day, hour, minute, second).
+#[cfg(not(windows))]
 pub fn local_now() -> (i32, u32, u32, u32, u32, u32) {
     #[repr(C)]
     struct Tm {

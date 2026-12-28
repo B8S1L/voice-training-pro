@@ -1,5 +1,24 @@
 # Changelog
 
+Every release needs its own `## [x.y.z] - YYYY-MM-DD` section. That section becomes the release notes
+on GitHub.
+
+## [1.3.0] - 2026-12-28
+
+### Added
+
+- **Windows support** with WASAPI audio, settings stored in `%APPDATA%`, and a Windows download in
+  each release.
+- **Per-session notes** saved with each session in History, where they can be added or edited.
+- **Interface languages:** Spanish, French, German and Portuguese alongside English, including the
+  practice passages and drills. The app starts in the system language when it is supported.
+- **Window icon** for the running app.
+
+### Changed
+
+- Release pages now show the matching section of this changelog.
+- The AppImage uses a PNG icon.
+
 ## [1.2.0] - 2026-12-28
 
 ### Added

@@ -70,10 +70,10 @@ fn tone(app: &mut App, ui: &mut Ui) {
             }
         });
         let on = app.tone.is_playing();
-        if action(ui, t, if on { "Stop Tone" } else { "Play Tone" }, on, true, 92.0).on_hover_text("Play or stop the reference tone (T)").clicked() {
+        if action(ui, t, if on { "Stop Tone" } else { "Play Tone" }, on, true, 92.0).on_hover_text(tr("Play or stop the reference tone (T)")).clicked() {
             app.toggle_tone();
         }
-        if action(ui, t, "Center", false, true, 60.0).on_hover_text("Set the tone to the middle of the target range").clicked() {
+        if action(ui, t, "Center", false, true, 60.0).on_hover_text(tr("Set the tone to the middle of the target range")).clicked() {
             app.tone_to_target();
         }
     });
@@ -95,25 +95,25 @@ fn replay(app: &mut App, ui: &mut Ui) {
     let buffered = app.engine.buffered_seconds();
     let text = if app.replaying {
         let d = app.replay.duration();
-        format!("Playing {:.1} / {d:.1} s", app.replay.progress() * d)
+        trf("Playing {0} / {1} s", &[&n1(app.replay.progress() * d), &n1(d)])
     } else if let Some(left) = app.retention_left() {
         let left = left.ceil() as u64;
-        format!("{buffered:.1} s · wipes in {}:{:02}", left / 60, left % 60)
+        trf("{0} s · wipes in {1}", &[&n1(buffered), &format!("{}:{:02}", left / 60, left % 60)])
     } else {
-        format!("{buffered:.1} s of {REPLAY_SECONDS:.0} s in memory")
+        trf("{0} s of {1} s in memory", &[&n1(buffered), &n0(REPLAY_SECONDS)])
     };
     mono_label(ui, text, 11.0, t.muted);
     let enabled = app.replaying || buffered > 0.0;
     ui.horizontal(|ui| {
-        let label = if app.replaying { "Stop Replay".to_string() } else { format!("Replay Last {:.0}s", app.replay.length_seconds) };
+        let label = if app.replaying { "Stop Replay".to_string() } else { trf("Replay Last {0}s", &[&n0(app.replay.length_seconds)]) };
         let w = (ui.available_width() - 72.0).max(120.0);
         if action(ui, t, &label, app.replaying, enabled, w)
-            .on_hover_text("Play back the most recent audio held in memory. Capture pauses during replay. (R)")
+            .on_hover_text(tr("Play back the most recent audio held in memory. Capture pauses during replay. (R)"))
             .clicked()
         {
             app.toggle_replay();
         }
-        if action(ui, t, "Clear", false, enabled, 60.0).on_hover_text("Discard the captured audio now").clicked() {
+        if action(ui, t, "Clear", false, enabled, 60.0).on_hover_text(tr("Discard the captured audio now")).clicked() {
             app.clear_replay();
         }
     });

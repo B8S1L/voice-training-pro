@@ -3,6 +3,7 @@
 use eframe::egui::{epaint::Mesh, Align2, Color32, Pos2, Rect, Sense, Shape, Ui, Vec2};
 
 use super::widgets::{dashed, ease, label, mono, readout_box, sans, stroke, time_tick};
+use crate::i18n::tr;
 use crate::dsp::{hz_to_note, AnalysisFrame, PITCH_MAX, PITCH_MIN};
 use crate::themes::{alpha, Theme};
 use crate::training::Bands;
@@ -218,7 +219,7 @@ impl PitchView {
             let edge = stroke(if active { 1.2 } else { 1.0 }, alpha(c, if active { 0.75 } else { 0.16 }));
             clip.line_segment([Pos2::new(plot.left(), y0), Pos2::new(plot.right(), y0)], edge);
             clip.line_segment([Pos2::new(plot.left(), y1), Pos2::new(plot.right(), y1)], edge);
-            let text = label!("{}  {lo:.0}–{hi:.0}", BAND_LABELS[i]);
+            let text = label!("{}  {lo:.0}–{hi:.0}", tr(BAND_LABELS[i]));
             let text = text.as_str();
             if active {
                 clip.text(Pos2::new(plot.left() + 6.0, y0 - 2.0), Align2::LEFT_BOTTOM, text, sans(10.5), c);
@@ -231,7 +232,7 @@ impl PitchView {
             for (hz, name, c) in [(a, "START", t.accent), (z, "END", t.warn)] {
                 let y = y_of(hz);
                 dashed(&clip, Pos2::new(plot.left(), y), Pos2::new(plot.right(), y), stroke(1.4, alpha(c, 0.85)), 8.0, 4.0);
-                clip.text(Pos2::new(x_of(-SPAN * 0.55), y - 2.0), Align2::RIGHT_BOTTOM, label!("{name} {hz:.0}").as_str(), sans(10.5), c);
+                clip.text(Pos2::new(x_of(-SPAN * 0.55), y - 2.0), Align2::RIGHT_BOTTOM, label!("{} {hz:.0}", tr(name)).as_str(), sans(10.5), c);
             }
         }
         if let Some(hz) = o.tone {
@@ -349,7 +350,7 @@ impl PitchView {
                     clip.circle(Pos2::new(px, y), 4.0, t.text, stroke(1.5, t.inset));
                     (format!("{:.1} Hz  {}", s.hz, hz_to_note(s.hz as f64).0), format!("F1 {}  F2 {}", super::hz_or_dash(s.f1), super::hz_or_dash(s.f2)))
                 } else {
-                    ("unvoiced".to_string(), "F1 —  F2 —".to_string())
+                    (crate::i18n::tr("unvoiced").to_string(), "F1 —  F2 —".to_string())
                 };
                 readout_box(&p, t, plot, px, format!("t {rel:+.2}s\n{pitch}\n{:.1} dBFS\n{formants}", s.dbfs));
             }

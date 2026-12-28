@@ -3,12 +3,12 @@
 [![Rust](https://img.shields.io/badge/rust-1.89%2B-orange?logo=rust)](https://www.rust-lang.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/B8S1L/voice-training-pro/actions/workflows/ci.yml/badge.svg)](https://github.com/B8S1L/voice-training-pro/actions/workflows/ci.yml)
-[![Platform](https://img.shields.io/badge/platform-Linux-lightgrey?logo=linux&logoColor=white)](#quick-install--run-linux)
+[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey)](#quick-install--run)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-b8s1l-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/b8s1l)
 
 ## What It Is
 
-Voice Training Pro is a local-first Linux desktop voice-training app written in Rust and inspired by
+Voice Training Pro is a local-first desktop voice-training app for Linux and Windows, written in Rust and inspired by
 Voice Tools. It listens to your microphone and shows you what your voice is doing in real time, so you
 can practise pitch, resonance and vocal weight with live feedback. It analyses your voice and never
 changes it.
@@ -32,6 +32,8 @@ changes it.
 - **Training tools:** four target bands, Target Lock, glide markers, coaching cues and a copyable summary.
 - **Progress over time:** charts of time in target, median pitch, intonation spread and practice time
   across saved sessions.
+- **Session notes:** each saved session keeps its own note, which you can add or edit in History.
+- **Languages:** English, Español, Français, Deutsch and Português, including the practice texts.
 - **Keyboard shortcuts:** control listening, pausing, replay and the tone without the mouse.
 - **Five themes:** Midnight Studio, Cyberpunk Neon, Warm Analog, Clean Light and **Forest Moss**.
 
@@ -51,12 +53,17 @@ Rust app used roughly 90–115 MB RSS (about 42 MB proportional, PSS), compared 
 (about 116 MB PSS) for the earlier Python/Qt prototype. Most of the Rust figure is shared GPU driver
 libraries, and it can be higher on some Wayland setups.
 
-## Quick Install & Run (Linux)
+## Quick Install & Run
 
 ### Prebuilt packages
 
 Tagged releases on the [Releases page](https://github.com/B8S1L/voice-training-pro/releases) include
-an AppImage and a tarball:
+a Linux AppImage and tarball, and a Windows zip.
+
+**Windows:** download the `-windows.zip`, extract it and run `voice-training-pro.exe`. Allow microphone
+access for desktop apps under **Settings → Privacy & security → Microphone**.
+
+**Linux:**
 
 ```bash
 chmod +x VoiceTrainingPro-*.AppImage
@@ -69,7 +76,7 @@ Arch users can build a package from `packaging/aur/PKGBUILD`. See [packaging](pa
 
 You need Rust 1.89 or newer, which you can get from [rustup](https://rustup.rs/).
 
-### System packages
+### Linux system packages
 
 **Debian / Ubuntu**
 
@@ -89,6 +96,10 @@ sudo pacman -S --needed base-devel pkgconf alsa-lib libxkbcommon wayland \
 Audio uses PipeWire (through `pipewire-pulse`) or PulseAudio when one is running, and falls back to
 plain ALSA otherwise. On Arch, install `pipewire-pulse` if you want the full list of PipeWire devices.
 
+### Windows requirements
+
+Install Rust with the MSVC toolchain and the Visual Studio C++ Build Tools that rustup asks for.
+
 ### Build, run and test
 
 ```bash
@@ -99,7 +110,7 @@ cargo run --release
 cargo test
 ```
 
-The binary is written to `target/release/voice-training-pro`. To check your actual microphone and
+The binary is written to `target/release/voice-training-pro` (`voice-training-pro.exe` on Windows). To check your actual microphone and
 speakers, run the optional hardware test:
 
 ```bash
@@ -124,10 +135,13 @@ cargo test live_audio -- --ignored --nocapture
 6. **Practise with prompts.** Open **Prompts**, pick a passage or drill, and step through Read, Hum and
    Replay. The Replay step starts playback for you.
 7. **Train.** Open **Training** under the graph for glide markers, a quick target check and session notes.
+   With storage on, the note is saved with that session and the next session starts with a blank note.
 8. **Review.** **Copy Summary** puts a text report on the clipboard, and **Export CSV** saves the metrics.
-   **History** opens Recent Sessions, where you can chart your progress and delete saved summaries.
+   **History** opens Recent Sessions, where you can chart your progress, edit each session's note and
+   delete saved summaries.
 9. **Tune detection.** **Settings** holds the noise gate, voicing confidence, smoothing, the octave-jump
-   guard, formant correction, the output device, tone-bleed filtering, interface size and storage.
+   guard, formant correction, the output device, tone-bleed filtering, language, interface size and
+   storage.
 
 ### Keyboard shortcuts
 
@@ -152,9 +166,11 @@ Shortcuts are ignored while you type in a text box.
   listening stops.
 - The app has no network code and no telemetry.
 - By default nothing is saved. Turning on **Remember settings and script** writes settings, your custom
-  script, notes and up to 50 session summaries to `~/.config/voice-training-pro/settings.json`.
+  script, notes and up to 50 session summaries to `~/.config/voice-training-pro/settings.json`
+  (`%APPDATA%\voice-training-pro\settings.json` on Windows).
 - Turning that option off asks for confirmation and then deletes the saved file.
-- **Export CSV** writes metrics-only files to `~/.local/share/voice-training-pro/exports/`.
+- **Export CSV** writes metrics-only files to `~/.local/share/voice-training-pro/exports/`
+  (`%LOCALAPPDATA%\voice-training-pro\exports\` on Windows).
 - `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are respected.
 
 ## Known Trade-Offs & Limitations
@@ -173,13 +189,15 @@ Shortcuts are ignored while you type in a text box.
   are still narrow, the side cards move under the graph.
 - **Drawing allocates.** The audio and analysis paths avoid allocations, and the interface reuses
   buffers and stack-formatted labels where it can, but egui still allocates while drawing each frame.
+- **Translations.** The copied summary, CSV export and low-level audio driver errors stay in English.
+- **Windows builds are unsigned,** so SmartScreen may ask for confirmation the first time.
 - **ALSA fallback.** Without PipeWire or PulseAudio, device names come from ALSA's card descriptions.
 
 ## Roadmap
 
-- Per-session notes in the history.
-- More languages for the interface.
-- Windows and macOS builds.
+- A macOS build.
+- A Windows installer.
+- More interface languages.
 
 ## Documentation
 

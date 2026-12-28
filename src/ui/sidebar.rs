@@ -49,9 +49,9 @@ fn target(app: &mut App, ui: &mut Ui, tight: bool) {
         let locked = app.bands.locked;
         let (mut lock, mut restore) = (false, false);
         header(ui, app, "Target range", |ui| {
-            restore = ui.add_enabled_ui(!locked, |ui| ghost(ui, t, "Default", false)).inner.on_hover_text("Restore this band's default range").clicked();
+            restore = ui.add_enabled_ui(!locked, |ui| ghost(ui, t, "Default", false)).inner.on_hover_text(tr("Restore this band's default range")).clicked();
             lock = ghost(ui, t, if locked { "Locked" } else { "Lock" }, locked)
-                .on_hover_text("Target Lock: keep this pitch band fixed while you work on resonance")
+                .on_hover_text(tr("Target Lock: keep this pitch band fixed while you work on resonance"))
                 .clicked();
         });
         if lock {
@@ -95,7 +95,7 @@ fn session(app: &mut App, ui: &mut Ui, ring: f32, hist: f32, tight: bool) {
         let open = app.drawer == Some(Drawer::History);
         header(ui, app, "Session", |ui| {
             reset = ghost(ui, t, "Reset Session", false).clicked();
-            history = ghost(ui, t, "History", open).on_hover_text("Recent saved sessions and progress (H)").clicked();
+            history = ghost(ui, t, "History", open).on_hover_text(tr("Recent saved sessions and progress (H)")).clicked();
         });
         if reset {
             app.reset_session();
@@ -127,24 +127,24 @@ fn session(app: &mut App, ui: &mut Ui, ring: f32, hist: f32, tight: bool) {
         ui.spacing_mut().interact_size.y = 16.0;
         ui.horizontal(|ui| {
             let i = app.intonation;
-            section(ui, t, if has { i.cue } else { "Intonation" }).on_hover_text("Spread between the 10th and 90th percentile pitch, in semitones");
+            section(ui, t, if has { i.cue } else { "Intonation" }).on_hover_text(tr("Spread between the 10th and 90th percentile pitch, in semitones"));
             if has {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    mono_label(ui, format!("{:.1} st · IQR {:.1}", i.spread_st, i.iqr_st), 11.0, t.muted);
+                    mono_label(ui, trf("{0} st · IQR {1}", &[&n1(i.spread_st), &n1(i.iqr_st)]), 11.0, t.muted);
                 });
             }
         });
         histogram(ui, t, &app.hist, s.median, app.bands.target(), hist);
-        mono_label(ui, format!("Voiced time {:.1} s", s.voiced_seconds), 11.0, t.muted);
+        mono_label(ui, trf("Voiced time {0} s", &[&n1(s.voiced_seconds)]), 11.0, t.muted);
         ui.spacing_mut().interact_size.y = 24.0;
         let w = (ui.available_width() - 8.0) / 2.0;
         ui.horizontal(|ui| {
-            if action(ui, t, "Copy Summary", false, true, w).on_hover_text("Copy a plain-text session report to the clipboard").clicked() {
+            if action(ui, t, "Copy Summary", false, true, w).on_hover_text(tr("Copy a plain-text session report to the clipboard")).clicked() {
                 if let Some(r) = app.copy_summary() {
                     ui.ctx().copy_text(r);
                 }
             }
-            if action(ui, t, "Export CSV", false, true, w).on_hover_text("Save summary stats and histogram bins as a CSV file").clicked() {
+            if action(ui, t, "Export CSV", false, true, w).on_hover_text(tr("Save summary stats and histogram bins as a CSV file")).clicked() {
                 app.export_csv(None);
             }
         });
@@ -170,10 +170,10 @@ fn resonance(app: &mut App, ui: &mut Ui, tight: bool) {
         };
         mono_label(ui, f, 12.0, t.text);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Darker").size(11.0).color(t.faint));
+            ui.label(RichText::new(tr("Darker")).size(11.0).color(t.faint));
             let w = (ui.available_width() - 56.0).max(40.0);
             brightness_meter(ui, t, &app.brightness, w);
-            ui.label(RichText::new("Brighter").size(11.0).color(t.faint));
+            ui.label(RichText::new(tr("Brighter")).size(11.0).color(t.faint));
         });
     });
 }

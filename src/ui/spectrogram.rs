@@ -245,9 +245,10 @@ impl SpectrogramView {
                 flush(&mut run);
             }
             let mut x = plot.left() + 8.0;
-            p.rect_filled(Rect::from_min_size(Pos2::new(x - 4.0, plot.top() + 2.0), Vec2::new(108.0, 15.0)), 3, alpha(t.inset, 0.85));
+            let w = 60.0 + crate::i18n::tr("Centroid").chars().count() as f32 * 6.0;
+            p.rect_filled(Rect::from_min_size(Pos2::new(x - 4.0, plot.top() + 2.0), Vec2::new(w, 15.0)), 3, alpha(t.inset, 0.85));
             for (_, name, c) in markers {
-                p.text(Pos2::new(x, plot.top() + 4.0), Align2::LEFT_TOP, name, mono(10.0), c);
+                p.text(Pos2::new(x, plot.top() + 4.0), Align2::LEFT_TOP, crate::i18n::tr(name), mono(10.0), c);
                 x += 24.0;
             }
         }
@@ -259,10 +260,11 @@ impl SpectrogramView {
                 let cross = stroke(1.0, alpha(t.text, 0.5));
                 dashed(&p, Pos2::new(pos.x, plot.top()), Pos2::new(pos.x, plot.bottom()), cross, 2.0, 3.0);
                 dashed(&p, Pos2::new(plot.left(), pos.y), Pos2::new(plot.right(), pos.y), cross, 2.0, 3.0);
-                let pitch = if i.hz > 0.0 { format!("{:.1} Hz  {}", i.hz, hz_to_note(i.hz as f64).0) } else { "unvoiced".into() };
+                let pitch = if i.hz > 0.0 { format!("{:.1} Hz  {}", i.hz, hz_to_note(i.hz as f64).0) } else { crate::i18n::tr("unvoiced").into() };
                 let text = format!(
-                    "t {:+.2}s\n{pitch}\nband {:.0} Hz\n{:.1} dBFS\nF1 {}  F2 {}",
+                    "t {:+.2}s\n{pitch}\n{} {:.0} Hz\n{:.1} dBFS\nF1 {}  F2 {}",
                     i.t,
+                    crate::i18n::tr("band"),
                     i.band_hz,
                     i.dbfs,
                     super::hz_or_dash(i.f1),

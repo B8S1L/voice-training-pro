@@ -11,6 +11,7 @@ use crate::dsp::{
     StatsSnapshot, PITCH_MAX, PITCH_MIN, SPECTROGRAM_CEILINGS,
 };
 use crate::playback::{ReplayPlayer, ToneGenerator, DEFAULT_RETENTION, REPLAY_LENGTHS, RETENTION_CHOICES};
+use crate::i18n::{self, n0, tr, trf, Lang};
 use crate::prompts;
 use crate::storage::{self, Settings, SettingsStore};
 use crate::themes::{self, Theme, THEMES};
@@ -112,6 +113,9 @@ pub struct App {
     stopped_at: Option<Instant>,
     pub ui_scale: f32,
     pub progress_metric: usize,
+    pub language: Lang,
+    /// Saved session whose note is being edited, and the draft text.
+    pub editing_note: Option<(usize, String)>,
 
     pub tone_volume: f64,
     pub tone_preset: Option<usize>,
@@ -186,6 +190,8 @@ impl App {
             stopped_at: None,
             ui_scale: 1.0,
             progress_metric: 0,
+            language: Lang::En,
+            editing_note: None,
             tone_volume: 20.0,
             tone_preset: None,
             drawer: None,
@@ -202,6 +208,7 @@ impl App {
             shut_down: false,
         };
         if scan_devices {
+            app.language = Lang::system();
             app.populate_devices();
         }
         if app.store.enabled {
@@ -209,10 +216,20 @@ impl App {
                 app.restore(s);
             }
         }
+        i18n::set(app.language);
+        app.status = tr(&app.status).to_string();
         app.load_drill();
         app.update_stats();
         app.run_check();
         app
+    }
+
+    pub fn set_language(&mut self, lang: Lang) {
+        self.language = lang;
+        i18n::set(lang);
+        self.load_drill();
+        self.run_check();
+        self.status = trf("Language set to {0}.", &[&lang.name()]);
     }
 
     pub fn t(&self) -> &'static Theme {
@@ -228,6 +245,8 @@ impl App {
     }
 
     fn fail(&mut self, title: &str, msg: String) {
+        let title = tr(title);
+        let msg = tr(&msg).to_string();
         self.status = format!("{title}: {msg}");
         self.error = Some((title.into(), msg));
     }
@@ -310,11 +329,9 @@ impl App {
     pub fn begin_analysis(&mut self, src: Option<audio::CaptureSource>) {
         self.apply_detection();
         let w = AnalysisWorker::start(self.engine.history.clone(), src, self.engine.sample_rate, self.params.clone(), self.clock);
-        self.status = format!(
-            "Listening at {} Hz · {}-sample window · {:.0} ms hop",
-            self.engine.sample_rate,
-            w.window_size,
-            w.hop_seconds * 1000.0
+        self.status = trf(
+            "Listening at {0} Hz · {1}-sample window · {2} ms hop",
+            &[&self.engine.sample_rate, &w.window_size, &n0(w.hop_seconds * 1000.0)],
         );
         self.worker = Some(w);
         self.stopped_at = None;
@@ -372,12 +389,12 @@ impl App {
         self.show_idle();
         self.pitch.set_now(self.last_frame_t);
         self.spectrogram.render(self.last_frame_t);
-        self.status = "Stopped. Captured audio remains in memory for replay.".into();
+        self.status = tr("Stopped. Captured audio remains in memory for replay.").into();
         self.stopped_at = Some(Instant::now());
         if self.retention == 0.0 && !self.replaying {
             self.engine.clear();
             self.stopped_at = None;
-            self.status = "Stopped. Captured audio was wiped from memory.".into();
+            self.status = tr("Stopped. Captured audio was wiped from memory.").into();
         }
     }
 
@@ -400,7 +417,7 @@ impl App {
         if !self.listening() && !self.replaying && self.retention_left() == Some(0.0) {
             self.engine.clear();
             self.stopped_at = None;
-            self.status = "Captured audio was wiped from memory after sitting idle.".into();
+            self.status = tr("Captured audio was wiped from memory after sitting idle.").into();
         }
     }
 
@@ -500,7 +517,7 @@ impl App {
         self.harmonics.clear();
         self.last_voiced = None;
         self.update_stats();
-        self.status = "Session stats reset.".into();
+        self.status = tr("Session stats reset.").into();
     }
 
     pub fn update_stats(&mut self) {
@@ -515,19 +532,19 @@ impl App {
 
     pub fn copy_summary(&mut self) -> Option<String> {
         if self.stats.count() == 0 {
-            self.status = "Nothing to copy yet. Record some voiced audio first.".into();
+            self.status = tr("Nothing to copy yet. Record some voiced audio first.").into();
             return None;
         }
         let (lo, hi) = self.bands.target();
         let (y, mo, d, h, mi, _) = storage::local_now();
         let when = format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}");
-        self.status = "Session summary copied to the clipboard.".into();
+        self.status = tr("Session summary copied to the clipboard.").into();
         Some(format_summary(&self.stats.summary(lo, hi), &self.notes, &when))
     }
 
     pub fn export_csv(&mut self, path: Option<PathBuf>) -> Option<PathBuf> {
         if self.stats.count() == 0 {
-            self.status = "Nothing to export yet. Record some voiced audio first.".into();
+            self.status = tr("Nothing to export yet. Record some voiced audio first.").into();
             return None;
         }
         let (lo, hi) = self.bands.target();
@@ -546,7 +563,7 @@ impl App {
         })();
         match result {
             Ok(p) => {
-                self.status = format!("Exported session metrics to {}", p.display());
+                self.status = trf("Exported session metrics to {0}", &[&p.display()]);
                 Some(p)
             }
             Err(e) => {
@@ -584,7 +601,7 @@ impl App {
         if self.tone.is_playing() {
             self.tone.stop();
         } else if self.replay.is_playing() {
-            self.status = "Stop the replay before playing the reference tone.".into();
+            self.status = tr("Stop the replay before playing the reference tone.").into();
             return;
         } else {
             let Some(dev) = self.output.and_then(|i| self.outputs.devices.get(i)).cloned() else {
@@ -592,12 +609,12 @@ impl App {
                 return;
             };
             if self.listening() {
-                self.status = if self.ignore_bleed {
+                self.status = String::from(if self.ignore_bleed {
                     "Tone playing. Tone bleed is filtered, but headphones still give the cleanest reading."
                 } else {
                     "Tone playing. Use headphones so the microphone doesn't pick it up."
-                }
-                .into();
+                });
+            self.status = tr(&self.status).to_string();
             }
             if let Err(e) = self.tone.play(&dev) {
                 self.fail("Tone error", e);
@@ -619,7 +636,7 @@ impl App {
         }
         let audio = self.engine.snapshot(Some(self.replay.length_seconds));
         if audio.is_empty() {
-            self.status = "Nothing to replay yet. Start listening first.".into();
+            self.status = tr("Nothing to replay yet. Start listening first.").into();
             return;
         }
         let Some(dev) = self.output.and_then(|i| self.outputs.devices.get(i)).cloned() else {
@@ -628,7 +645,7 @@ impl App {
         };
         if self.tone.is_playing() {
             self.tone.stop();
-            self.status = "Reference tone stopped for replay.".into();
+            self.status = tr("Reference tone stopped for replay.").into();
         }
         self.engine.set_paused(true);
         if let Err(e) = self.replay.play(audio, self.engine.sample_rate, &dev) {
@@ -653,7 +670,7 @@ impl App {
         } else {
             self.engine.clear();
         }
-        self.status = "Captured audio discarded.".into();
+        self.status = tr("Captured audio discarded.").into();
         self.sync_playback();
     }
 
@@ -771,8 +788,8 @@ impl App {
         }
         if self.engine.health() == Health::Disconnected {
             self.stop_listening();
-            self.health = Some(("● Microphone disconnected".into(), true));
-            self.status = "The microphone stopped responding. Reconnect it and press Refresh.".into();
+            self.health = Some((tr("● Microphone disconnected").into(), true));
+            self.status = tr("The microphone stopped responding. Reconnect it and press Refresh.").into();
             return;
         }
         let now = self.secs();
@@ -781,7 +798,7 @@ impl App {
             self.seen_xruns = x;
             self.xrun_until = now + 4.0;
         }
-        self.health = (now < self.xrun_until).then(|| (format!("● Audio dropouts: {x}"), false));
+        self.health = (now < self.xrun_until).then(|| (trf("● Audio dropouts: {0}", &[&x]), false));
     }
 
     /// Advance one UI frame. Returns true while anything is moving.
@@ -793,6 +810,7 @@ impl App {
     }
 
     pub fn step(&mut self, dt: f32) -> bool {
+        i18n::set(self.language);
         self.sync_playback();
         self.expire_replay();
         if let Some(w) = &self.worker {
@@ -862,10 +880,15 @@ impl App {
             ignore_bleed: self.ignore_bleed,
             replay_retention: self.retention,
             ui_scale: self.ui_scale as f64,
+            language: self.language.code().into(),
         }
     }
 
     fn restore(&mut self, s: Settings) {
+        if let Some(l) = Lang::from_code(&s.language) {
+            self.language = l;
+            i18n::set(l);
+        }
         if let Some(i) = themes::index_of(&s.theme) {
             self.theme = i;
         }
@@ -929,7 +952,7 @@ impl App {
     fn save_settings(&mut self) {
         if self.store.enabled {
             if let Err(e) = self.store.save(&self.settings()) {
-                self.status = format!("Could not save settings: {e}");
+                self.status = trf("Could not save settings: {0}", &[&e]);
             }
         }
     }
@@ -941,17 +964,28 @@ impl App {
         let (lo, hi) = self.bands.target();
         let mut s = self.stats.summary(lo, hi);
         s.ended_at = storage::iso_now();
+        // The note belongs to this session, so the next one starts blank.
+        s.notes = std::mem::take(&mut self.notes).trim().chars().take(storage::NOTES_LIMIT).collect();
+        self.editing_note = None;
         self.store.record_session(s);
         self.save_settings();
     }
 
+    pub fn set_session_notes(&mut self, i: usize, notes: &str) {
+        if self.store.set_session_notes(i, notes) {
+            self.save_settings();
+        }
+    }
+
     pub fn delete_session(&mut self, i: usize) {
+        self.editing_note = None;
         if self.store.delete_session(i) {
             self.save_settings();
         }
     }
 
     pub fn clear_history(&mut self) {
+        self.editing_note = None;
         self.store.clear_history();
         self.save_settings();
     }

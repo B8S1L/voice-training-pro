@@ -64,9 +64,10 @@ pub fn scan_devices() -> (DeviceList, DeviceList) {
 
 /// Hide ALSA plugin aliases and output monitors so the list shows real devices.
 fn usable_device(host: cpal::HostId, id: &str) -> bool {
-    match host {
-        cpal::HostId::PulseAudio => !id.ends_with(".monitor"),
-        cpal::HostId::Alsa => matches!(id, "default" | "pipewire" | "pulse") || id.starts_with("plughw:"),
+    match host.name() {
+        "PulseAudio" => !id.ends_with(".monitor"),
+        "ALSA" => matches!(id, "default" | "pipewire" | "pulse") || id.starts_with("plughw:"),
+        _ => true,
     }
 }
 
@@ -181,7 +182,7 @@ impl AudioDevice {
     /// PulseAudio's default buffering is far too long for live feedback.
     pub(crate) fn stream_config(&self, cfg: &cpal::SupportedStreamConfig) -> StreamConfig {
         let mut config = cfg.config();
-        if self.device.id().is_ok_and(|i| i.host() == cpal::HostId::PulseAudio) {
+        if self.device.id().is_ok_and(|i| i.host().name() == "PulseAudio") {
             config.buffer_size = cpal::BufferSize::Fixed(config.sample_rate / 50);
         }
         config

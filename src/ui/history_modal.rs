@@ -32,35 +32,72 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         let h = &app.store.history;
         let total: f64 = h.iter().map(|s| s.voiced_seconds).sum();
         let trend = match metric.trend(h) {
-            Some(d) if metric == ProgressMetric::InTarget => format!("Trend {d:+.1} pts"),
-            Some(d) => format!("Trend {d:+.1}{}", metric.unit()),
-            None => "Save another session to see a trend".into(),
+            Some(d) if metric == ProgressMetric::InTarget => trf("Trend {0}", &[&format!("{d:+.1} pts")]),
+            Some(d) => trf("Trend {0}", &[&format!("{d:+.1}{}", metric.unit())]),
+            None => tr("Save another session to see a trend").into(),
         };
-        mono_label(ui, format!("{trend} · {} sessions · {:.0} min total", h.len(), total / 60.0), 10.5, t.muted)
-            .on_hover_text("Average of your latest sessions compared with your earliest ones");
+        mono_label(ui, trf("{0} · {1} sessions · {2} min total", &[&trend, &h.len(), &n0(total / 60.0)]), 10.5, t.muted)
+            .on_hover_text(tr("Average of your latest sessions compared with your earliest ones"));
         ui.separator();
     }
     let h = &app.store.history;
+    let editing = &mut app.editing_note;
     let mut delete = None;
+    let mut save = None;
     let list_h = (ui.available_height() - 40.0).max(40.0);
     egui::ScrollArea::vertical().max_height(list_h).auto_shrink(false).show(ui, |ui| {
         for i in (0..h.len()).rev() {
             let (when, detail, trend) = session_row_text(&h[i], i.checked_sub(1).map(|j| &h[j]));
             card(ui, t, 10, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
+                let is_editing = editing.as_ref().is_some_and(|e| e.0 == i);
                 ui.horizontal(|ui| {
                     mono_label(ui, when, 12.0, t.text);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ghost(ui, t, "Delete", false).clicked() {
                             delete = Some(i);
                         }
+                        if !is_editing {
+                            let label = if h[i].notes.is_empty() { "Add note" } else { "Edit note" };
+                            if ghost(ui, t, label, false).clicked() {
+                                *editing = Some((i, h[i].notes.clone()));
+                            }
+                        }
                     });
                 });
                 ui.label(RichText::new(detail).size(12.0).color(t.muted));
                 mono_label(ui, trend, 10.5, t.muted);
+                if let Some((_, draft)) = editing.as_mut().filter(|e| e.0 == i) {
+                    ui.add(
+                        egui::TextEdit::multiline(draft)
+                            .id_salt(("session-note", i))
+                            .char_limit(crate::storage::NOTES_LIMIT)
+                            .desired_rows(2)
+                            .desired_width(f32::INFINITY)
+                            .hint_text(tr("Notes for this session")),
+                    );
+                    let mut close = false;
+                    ui.horizontal(|ui| {
+                        if ui.button(tr("Save")).clicked() {
+                            save = Some((i, draft.clone()));
+                            close = true;
+                        }
+                        if ui.button(tr("Cancel")).clicked() {
+                            close = true;
+                        }
+                    });
+                    if close {
+                        *editing = None;
+                    }
+                } else if !h[i].notes.is_empty() {
+                    ui.label(RichText::new(&h[i].notes).size(12.0).italics().color(t.text));
+                }
             });
         }
     });
+    if let Some((i, notes)) = save {
+        app.set_session_notes(i, &notes);
+    }
     if let Some(i) = delete {
         app.delete_session(i);
     }

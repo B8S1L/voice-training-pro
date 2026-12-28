@@ -28,7 +28,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             None => {
                 let edit = egui::TextEdit::multiline(&mut app.custom_script)
                     .font(font.clone())
-                    .hint_text(CUSTOM_PLACEHOLDER)
+                    .hint_text(tr(CUSTOM_PLACEHOLDER))
                     .frame(false)
                     .desired_width(f32::INFINITY)
                     .desired_rows(6);
@@ -41,11 +41,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let mut replay = false;
     ui.horizontal(|ui| {
         let s = &mut app.stepper;
-        if ghost(ui, t, "‹", false).on_hover_text("Previous phrase").clicked() {
+        if ghost(ui, t, "‹", false).on_hover_text(tr("Previous phrase")).clicked() {
             s.move_phrase(-1);
         }
         mono_label(ui, s.counter(), 12.0, t.text);
-        if ghost(ui, t, "›", false).on_hover_text("Next phrase").clicked() {
+        if ghost(ui, t, "›", false).on_hover_text(tr("Next phrase")).clicked() {
             s.move_phrase(1);
         }
         for (i, name) in DRILL_STEPS.iter().enumerate() {
@@ -57,7 +57,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             }
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button("Next step").clicked() {
+            if ui.button(tr("Next step")).clicked() {
                 replay |= s.advance();
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {

@@ -1,6 +1,7 @@
 //! Target bands, the guided drill stepper and session history rows.
 
 use crate::dsp::{coaching_cue, AnalysisFrame, Summary, PITCH_MAX, PITCH_MIN};
+use crate::i18n::{n0, tr, trf};
 use crate::prompts::{split_phrases, DRILL_CUES, DRILL_STEPS};
 
 pub const BAND_NAMES: [&str; 4] = ["Low", "Neutral", "High", "Custom"];
@@ -90,9 +91,9 @@ impl Glide {
 pub fn quick_check(bands: &Bands, frame: Option<&AnalysisFrame>) -> String {
     let (lo, hi) = bands.target();
     let state = if bands.locked { "locked" } else { "unlocked" };
-    let mut lines = vec![format!("{} band {lo:.0}–{hi:.0} Hz ({state}).", bands.name())];
+    let mut lines = vec![trf("{0} band {1}–{2} Hz ({3}).", &[&tr(bands.name()), &n0(lo), &n0(hi), &tr(state)])];
     if let Some(f) = frame {
-        lines.push(format!("Pitch: {}.", coaching_cue(f.display_pitch, lo, hi)));
+        lines.push(trf("Pitch: {0}.", &[&tr(coaching_cue(f.display_pitch, lo, hi))]));
         if f.centroid > 0.0 {
             let tone = if f.centroid < 600.0 {
                 "darker"
@@ -101,26 +102,26 @@ pub fn quick_check(bands: &Bands, frame: Option<&AnalysisFrame>) -> String {
             } else {
                 "balanced"
             };
-            lines.push(format!("Resonance reads {tone} ({:.0} Hz centroid).", f.centroid));
+            lines.push(trf("Resonance reads {0} ({1} Hz centroid).", &[&tr(tone), &n0(f.centroid)]));
         }
     }
-    lines.push("Pitch and resonance are measured separately, so changing vocal weight or brightness does not move your pitch target.".into());
+    lines.push(tr("Pitch and resonance are measured separately, so changing vocal weight or brightness does not move your pitch target.").into());
     lines.join(" ")
 }
 
 pub fn session_row_text(e: &Summary, previous: Option<&Summary>) -> (String, String, String) {
     let when: String = e.ended_at.replace('T', " ").chars().take(16).collect();
-    let when = if when.is_empty() { "Unknown date".to_string() } else { when };
+    let when = if when.is_empty() { tr("Unknown date").to_string() } else { when };
     let s = e.voiced_seconds;
     let duration = if s >= 60.0 { format!("{}m {:02}s", (s / 60.0) as u64, (s % 60.0) as u64) } else { format!("{s:.0}s") };
-    let detail = format!("{duration} · median {:.0} Hz · {:.0}% in target", e.median_hz, e.in_target_pct);
+    let detail = trf("{0} · median {1} Hz · {2}% in target", &[&duration, &n0(e.median_hz), &n0(e.in_target_pct)]);
     let trend = match previous {
-        None => "First session".to_string(),
+        None => tr("First session").to_string(),
         Some(p) => {
             let d = e.in_target_pct - p.in_target_pct;
             let hz = e.median_hz - p.median_hz;
             let arrow = if d > 0.5 { "▲" } else if d < -0.5 { "▼" } else { "•" };
-            format!("{arrow} {d:+.1} pts in target · {hz:+.0} Hz median")
+            trf("{0} {1} pts in target · {2} Hz median", &[&arrow, &format!("{d:+.1}"), &format!("{hz:+.0}")])
         }
     };
     (when, detail, trend)
@@ -145,11 +146,11 @@ impl DrillStepper {
     }
     pub fn counter(&self) -> String {
         let total = self.phrases.len();
-        format!("Phrase {}/{total}", if total > 0 { self.index + 1 } else { 0 })
+        trf("Phrase {0}/{1}", &[&if total > 0 { self.index + 1 } else { 0 }, &total])
     }
     pub fn cue(&self) -> String {
         let p = self.phrase();
-        let cue = DRILL_CUES[self.step];
+        let cue = tr(DRILL_CUES[self.step]);
         if p.is_empty() {
             return cue.into();
         }

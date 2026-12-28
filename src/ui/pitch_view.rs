@@ -2,12 +2,13 @@
 
 use eframe::egui::{epaint::Mesh, Align2, Color32, Pos2, Rect, Sense, Shape, Ui, Vec2};
 
-use super::widgets::{dashed, ease, mono, readout_box, sans, stroke};
+use super::widgets::{dashed, ease, label, mono, readout_box, sans, stroke, time_tick};
 use crate::dsp::{hz_to_note, AnalysisFrame, PITCH_MAX, PITCH_MIN};
 use crate::themes::{alpha, Theme};
-use crate::training::{Bands, BAND_NAMES};
+use crate::training::Bands;
 
 const SPAN: f64 = 10.0;
+const BAND_LABELS: [&str; 4] = ["LOW", "NEUTRAL", "HIGH", "CUSTOM"];
 const CAPACITY: usize = 1024;
 const LOG_TICKS: [f64; 11] = [50.0, 60.0, 75.0, 100.0, 125.0, 150.0, 200.0, 250.0, 300.0, 400.0, 500.0];
 const LINEAR_TICKS: [f64; 10] = [50.0, 100.0, 150.0, 200.0, 250.0, 300.0, 350.0, 400.0, 450.0, 500.0];
@@ -194,15 +195,14 @@ impl PitchView {
             let y = y_of(hz);
             p.line_segment([Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)], grid);
             if last_y - y >= 11.0 {
-                p.text(Pos2::new(plot.left() - 6.0, y), Align2::RIGHT_CENTER, format!("{hz:.0}"), mono(10.0), t.muted);
+                p.text(Pos2::new(plot.left() - 6.0, y), Align2::RIGHT_CENTER, label!("{hz:.0}").as_str(), mono(10.0), t.muted);
                 last_y = y;
             }
         }
         for s in (0..=10).step_by(2) {
             let x = x_of(-(s as f64));
             p.line_segment([Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())], grid);
-            let label = if s == 0 { "now".to_string() } else { format!("-{s}s") };
-            p.text(Pos2::new(x, plot.bottom() + 3.0), Align2::CENTER_TOP, label, mono(10.0), t.muted);
+            p.text(Pos2::new(x, plot.bottom() + 3.0), Align2::CENTER_TOP, time_tick(s), mono(10.0), t.muted);
         }
         let clip = p.with_clip_rect(plot);
 
@@ -218,7 +218,8 @@ impl PitchView {
             let edge = stroke(if active { 1.2 } else { 1.0 }, alpha(c, if active { 0.75 } else { 0.16 }));
             clip.line_segment([Pos2::new(plot.left(), y0), Pos2::new(plot.right(), y0)], edge);
             clip.line_segment([Pos2::new(plot.left(), y1), Pos2::new(plot.right(), y1)], edge);
-            let text = format!("{}  {lo:.0}–{hi:.0}", BAND_NAMES[i].to_uppercase());
+            let text = label!("{}  {lo:.0}–{hi:.0}", BAND_LABELS[i]);
+            let text = text.as_str();
             if active {
                 clip.text(Pos2::new(plot.left() + 6.0, y0 - 2.0), Align2::LEFT_BOTTOM, text, sans(10.5), c);
             } else {
@@ -230,7 +231,7 @@ impl PitchView {
             for (hz, name, c) in [(a, "START", t.accent), (z, "END", t.warn)] {
                 let y = y_of(hz);
                 dashed(&clip, Pos2::new(plot.left(), y), Pos2::new(plot.right(), y), stroke(1.4, alpha(c, 0.85)), 8.0, 4.0);
-                clip.text(Pos2::new(x_of(-SPAN * 0.55), y - 2.0), Align2::RIGHT_BOTTOM, format!("{name} {hz:.0}"), sans(10.5), c);
+                clip.text(Pos2::new(x_of(-SPAN * 0.55), y - 2.0), Align2::RIGHT_BOTTOM, label!("{name} {hz:.0}").as_str(), sans(10.5), c);
             }
         }
         if let Some(hz) = o.tone {
@@ -259,6 +260,8 @@ impl PitchView {
         let strength = if t.light { 0.16 } else { 0.22 };
         let bottom = y_of(PITCH_MIN);
         let mut mesh = Mesh::default();
+        mesh.vertices.reserve_exact(self.points.len() * 3);
+        mesh.indices.reserve_exact(self.points.len() * 12);
         let mut i = 0;
         let pts = &self.points;
         while i < pts.len() {

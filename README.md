@@ -21,12 +21,17 @@ changes it.
   target band.
 - **Reading passages and drills:** three passages, warm-up, pitch glide and resonance drills, your own
   script, and a guided Read → Hum → Replay stepper.
-- **Ephemeral replay:** play back the last 5, 10, 15 or 30 seconds held in memory.
+- **Ephemeral replay:** play back the last 5, 10, 15 or 30 seconds held in memory. The recording is
+  wiped automatically after you stop listening.
 - **Spectrogram:** 2, 4 or 6 kHz ceiling, optional ERB spacing, and F1, F2 and spectral centroid markers.
-- **Harmonics:** H1–H8 levels relative to H1, an H1–H2 cue, and optional harmonic markers on the FFT strip.
+- **Harmonics:** H1–H8 levels relative to H1, a formant-corrected H1–H2 cue, and optional harmonic
+  markers on the FFT strip.
 - **Session stats:** min, max, mean, median, time in target, intonation spread, breath phrases and a
   pitch histogram, all with bounded memory.
 - **Training tools:** four target bands, Target Lock, glide markers, coaching cues and a copyable summary.
+- **Progress over time:** charts of time in target, median pitch, intonation spread and practice time
+  across saved sessions.
+- **Keyboard shortcuts:** control listening, pausing, replay and the tone without the mouse.
 - **Five themes:** Midnight Studio, Cyberpunk Neon, Warm Analog, Clean Light and **Forest Moss**.
 
 ## Why Rust
@@ -46,6 +51,20 @@ Rust app used roughly 90–115 MB RSS (about 42 MB proportional, PSS), compared 
 libraries, and it can be higher on some Wayland setups.
 
 ## Quick Install & Run (Linux)
+
+### Prebuilt packages
+
+Tagged releases on the [Releases page](https://github.com/B8S1L/voice-training-pro/releases) include
+an AppImage and a tarball:
+
+```bash
+chmod +x VoiceTrainingPro-*.AppImage
+./VoiceTrainingPro-*.AppImage
+```
+
+Arch users can build a package from `packaging/aur/PKGBUILD`. See [packaging](packaging/README.md).
+
+### From source
 
 You need Rust 1.89 or newer, which you can get from [rustup](https://rustup.rs/).
 
@@ -96,22 +115,40 @@ cargo test live_audio -- --ignored --nocapture
 3. **Pause and inspect.** **Pause** freezes the Pitch, Spectrogram and Harmonics views while stats keep
    recording. Hover over a view to read the values at that point.
 4. **Use the tone generator.** Set a frequency or preset and press **Play Tone**. **Center** jumps to the
-   middle of your band. Wear headphones so the microphone doesn't pick up the tone.
+   middle of your band. **Ignore tone bleed** skips frames where the microphone only hears the tone.
+   Headphones still give the cleanest reading.
 5. **Replay.** Choose 5, 10, 15 or 30 seconds and press **Replay Last**. Capture pauses during playback.
-   **Clear** discards the recording immediately.
+   **Clear** discards the recording immediately. After you stop listening, the recording is wiped
+   after 5 minutes by default. Change this under **Settings → Privacy**.
 6. **Practise with prompts.** Open **Prompts**, pick a passage or drill, and step through Read, Hum and
    Replay. The Replay step starts playback for you.
 7. **Train.** Open **Training** under the graph for glide markers, a quick target check and session notes.
 8. **Review.** **Copy Summary** puts a text report on the clipboard, and **Export CSV** saves the metrics.
-   **History** opens Recent Sessions, where you can compare and delete saved summaries.
+   **History** opens Recent Sessions, where you can chart your progress and delete saved summaries.
 9. **Tune detection.** **Settings** holds the noise gate, voicing confidence, smoothing, the octave-jump
-   guard, the output device and storage.
+   guard, formant correction, the output device, tone-bleed filtering, interface size and storage.
 
-Press **Esc** to close any drawer.
+### Keyboard shortcuts
+
+| Key | Action |
+| --- | --- |
+| Space | Start or stop listening |
+| P | Pause or resume the display |
+| R | Replay or stop the replay |
+| T | Play or stop the reference tone |
+| 1, 2, 3 | Pitch, Spectrogram, Harmonics |
+| O, S, H, G | Prompts, Settings, History, Training |
+| C | Toggle formant correction |
+| ? or F1 | Show the shortcut list |
+| Esc | Close the open drawer |
+
+Shortcuts are ignored while you type in a text box.
 
 ## Privacy & Storage
 
 - Audio is processed on your computer and kept only in memory. No audio is ever written to disk.
+- The replay buffer is wiped on Clear, on shutdown, and after the retention time you choose once
+  listening stops.
 - The app has no network code and no telemetry.
 - By default nothing is saved. Turning on **Remember settings and script** writes settings, your custom
   script, notes and up to 50 session summaries to `~/.config/voice-training-pro/settings.json`.
@@ -121,35 +158,33 @@ Press **Esc** to close any drawer.
 
 ## Known Trade-Offs & Limitations
 
-- **H1–H2 is not formant-corrected.** The vowel you speak shifts it, so compare readings on the same
-  vowel, such as /a/ or /i/.
-- **Long sessions are estimated.** After 5 minutes of voiced audio, stats switch from exact values to
-  1 Hz histogram bins.
-- **The octave-jump guard drops frames.** When enabled, rejected frames are removed from both the
-  display and the stats.
-- **Disconnects take up to 2 seconds to notice.** A microphone that stops delivering audio for 2 seconds
-  is treated as disconnected. Silence still delivers audio, so it doesn't trigger this.
-- **Mic bleed.** If the reference tone plays through speakers, the microphone hears it and the app
-  analyses the tone. A warning appears when you start the tone while listening.
-- **Replay after stopping.** The 30-second buffer stays in memory after you stop listening so you can
-  still replay it. It is wiped by Clear or by closing the app.
-- **Layout and DPI.** Below about 1000 px wide, the side cards move under the graph and the page scrolls.
-  On very short windows the sidebar may scroll. Very high scaling on small screens can crowd the header.
-- **Drawing allocates.** The audio callback and analysis loop avoid allocations, but the egui interface
-  allocates while drawing each frame.
-- **ALSA fallback.** Without PipeWire or PulseAudio, device names are raw ALSA names.
+- **Formant correction is an estimate.** H1*–H2* removes the modelled effect of F1 and F2. LPC formant
+  estimates are imperfect, so comparing on the same vowel is still the most reliable approach.
+- **Long sessions use fine bins.** After 5 minutes of voiced audio, stats use 0.05 Hz bins to keep
+  memory bounded.
+- **The octave-jump guard folds frames.** Brief, low-confidence octave jumps are moved back into the
+  previous octave. A real octave leap that lasts longer than three frames is followed.
+- **Disconnects take about a second to notice.** A microphone that disappears from the device list or
+  stops delivering audio for 1 second is treated as disconnected.
+- **Mic bleed filtering only catches the tone on its own.** If you speak while the tone leaks from
+  speakers, the tone can still colour the reading. Use headphones for the best results.
+- **Layout.** The interface shrinks automatically to fit small windows, down to 70%. On windows that
+  are still narrow, the side cards move under the graph.
+- **Drawing allocates.** The audio and analysis paths avoid allocations, and the interface reuses
+  buffers and stack-formatted labels where it can, but egui still allocates while drawing each frame.
+- **ALSA fallback.** Without PipeWire or PulseAudio, device names come from ALSA's card descriptions.
 
 ## Roadmap
 
-- Formant-corrected H1–H2.
-- Keyboard shortcuts for listening, pausing and replay.
-- Packaged builds such as an AppImage or an AUR package.
-- Longer-term progress charts across saved sessions.
+- Per-session notes in the history.
+- More languages for the interface.
+- Windows and macOS builds.
 
 ## Documentation
 
 - [Architecture and DSP notes](docs/ARCHITECTURE.md)
 - [Screenshots](docs/SCREENSHOTS.md)
+- [Packaging](packaging/README.md)
 - [Changelog](CHANGELOG.md)
 
 ## License

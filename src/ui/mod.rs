@@ -6,6 +6,7 @@ pub mod pitch_view;
 pub mod playback;
 pub mod prompts_drawer;
 pub mod settings_drawer;
+pub mod shortcuts;
 pub mod sidebar;
 pub mod spectrogram;
 pub mod spectrum;
@@ -23,8 +24,8 @@ pub fn hz_or_dash(v: f32) -> String {
     if v > 0.0 { format!("{v:.0}") } else { "—".into() }
 }
 
-pub fn khz(hz: f64) -> String {
-    if hz >= 1000.0 { format!("{}k", hz / 1000.0) } else { format!("{hz:.0}") }
+pub fn khz(hz: f64) -> Label {
+    if hz >= 1000.0 { label!("{}k", hz / 1000.0) } else { label!("{hz:.0}") }
 }
 
 pub fn region<R>(ui: &mut Ui, rect: Rect, id: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -37,23 +38,48 @@ fn panel(ui: &Ui, t: &Theme, rect: Rect) {
     ui.painter().rect(rect, 12, t.card, stroke(1.0, t.line(1.0)), egui::StrokeKind::Inside);
 }
 
+/// Smallest logical size the layout is designed for.
+const FIT: Vec2 = Vec2::new(1040.0, 700.0);
+
+/// Zoom that keeps the layout usable on small or heavily scaled screens.
+pub fn fit_zoom(window: Vec2, preferred: f32) -> f32 {
+    let fit = (window.x / FIT.x).min(window.y / FIT.y);
+    // Never shrink below 70% so text stays readable.
+    let z = preferred.min(fit.max(0.7));
+    (z * 100.0 + 1e-3).floor() / 100.0
+}
+
+pub fn apply_zoom(app: &App, ctx: &Context) {
+    let current = ctx.zoom_factor();
+    let window = ctx.content_rect().size() * current;
+    if window.x <= 0.0 || window.y <= 0.0 {
+        return;
+    }
+    let z = fit_zoom(window, app.ui_scale);
+    if (z - current).abs() > 0.005 {
+        ctx.set_zoom_factor(z);
+    }
+}
+
 pub fn draw(app: &mut App, ctx: &Context) {
     let t = app.t();
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !app.confirm_wipe && app.error.is_none() {
         app.drawer = None;
     }
+    shortcuts::handle(app, ctx);
     egui::CentralPanel::default().frame(egui::Frame::new().fill(t.bg)).show(ctx, |ui| {
         let full = ui.max_rect();
         let status = Rect::from_min_max(Pos2::new(full.left() + 14.0, full.bottom() - 22.0), Pos2::new(full.right() - 14.0, full.bottom()));
         status_bar(app, ui, status);
         let area = Rect::from_min_max(full.min + Vec2::new(14.0, 10.0), Pos2::new(full.right() - 14.0, status.top() - 4.0));
-        let narrow = area.width() < 1000.0;
+        let narrow = area.width() < 960.0;
         let compact = area.height() < 760.0;
+        let short = area.height() < 640.0;
 
         let header = Rect::from_min_size(area.min, Vec2::new(area.width(), 40.0));
         region(ui, header, "header", |ui| header_bar(app, ui, narrow));
 
-        let read_h = if compact { 108.0 } else { 124.0 };
+        let read_h = if short { 100.0 } else if compact { 108.0 } else { 124.0 };
         let reads = Rect::from_min_size(Pos2::new(area.left(), header.bottom() + 8.0), Vec2::new(area.width(), read_h));
         panel(ui, t, reads);
         readouts(app, ui, reads.shrink2(Vec2::new(16.0, if compact { 7.0 } else { 10.0 })));
@@ -61,7 +87,7 @@ pub fn draw(app: &mut App, ctx: &Context) {
         let body = Rect::from_min_max(Pos2::new(area.left(), reads.bottom() + 10.0), area.max);
         let play_top = if narrow {
             // Keep the graph usable while leaving a hint of the cards below.
-            let main_h = (body.height() - 70.0).clamp(380.0, 620.0);
+            let main_h = (body.height() - 70.0).clamp(playback::height(body.width()) + 260.0, 620.0);
             region(ui, body, "narrow-body", |ui| {
                 egui::ScrollArea::vertical().id_salt("narrow-scroll").auto_shrink(false).show(ui, |ui| {
                     let (main, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), main_h), Sense::hover());
@@ -72,7 +98,7 @@ pub fn draw(app: &mut App, ctx: &Context) {
             });
             body.bottom()
         } else {
-            let side_w = if body.width() < 1200.0 { 290.0 } else { 320.0 };
+            let side_w = if body.width() < 1100.0 { 270.0 } else if body.width() < 1200.0 { 290.0 } else { 320.0 };
             let side = Rect::from_min_max(Pos2::new(body.right() - side_w, body.top()), body.max);
             region(ui, side, "sidebar", |ui| sidebar::show(app, ui));
             let main = Rect::from_min_max(body.min, Pos2::new(side.left() - 10.0, body.bottom()));
@@ -100,7 +126,8 @@ fn header_bar(app: &mut App, ui: &mut Ui, narrow: bool) {
     let t = app.t();
     ui.horizontal_centered(|ui| {
         brand_mark(ui, t);
-        if !narrow {
+        let width = ui.available_width();
+        if !narrow && width > 1100.0 {
             let (r, _) = ui.allocate_exact_size(Vec2::new(150.0, 36.0), Sense::hover());
             ui.painter().text(r.left_top() + Vec2::new(0.0, 1.0), Align2::LEFT_TOP, "Voice Training Pro", sans(16.0), t.text);
             ui.painter().text(r.left_bottom() - Vec2::new(0.0, 1.0), Align2::LEFT_BOTTOM, "VOCAL BIOFEEDBACK", sans(10.0), t.muted);
@@ -114,7 +141,7 @@ fn header_bar(app: &mut App, ui: &mut Ui, narrow: bool) {
                 .stroke(stroke(1.0, if on { t.bad } else { t.accent }))
                 .corner_radius(16)
                 .min_size(Vec2::new(if narrow { 120.0 } else { 140.0 }, 32.0));
-            let r = ui.add(b);
+            let r = ui.add(b).on_hover_text("Start or stop listening (Space)");
             if on {
                 let k = 0.5 + 0.5 * (app.time() * 2.6).sin();
                 ui.painter().rect_stroke(r.rect.expand(2.0 + 2.0 * k), 18, stroke(2.0, alpha(t.bad, 0.25 * k)), egui::StrokeKind::Outside);
@@ -122,17 +149,21 @@ fn header_bar(app: &mut App, ui: &mut Ui, narrow: bool) {
             if r.clicked() {
                 app.toggle_listening();
             }
-            if pill(ui, t, "Settings", app.drawer == Some(Drawer::Settings)).on_hover_text("Open detection and output settings").clicked() {
+            if width > 760.0 && pill(ui, t, "?", app.drawer == Some(Drawer::Shortcuts)).on_hover_text("Keyboard shortcuts (?)").clicked() {
+                app.toggle_drawer(Drawer::Shortcuts);
+            }
+            if pill(ui, t, "Settings", app.drawer == Some(Drawer::Settings)).on_hover_text("Open detection and output settings (S)").clicked() {
                 app.toggle_drawer(Drawer::Settings);
             }
-            if pill(ui, t, "Prompts", app.drawer == Some(Drawer::Prompts)).on_hover_text("Open practice prompts").clicked() {
+            if pill(ui, t, "Prompts", app.drawer == Some(Drawer::Prompts)).on_hover_text("Open practice prompts (O)").clicked() {
                 app.toggle_drawer(Drawer::Prompts);
             }
             if ui.button("↻").on_hover_text("Rescan audio devices").clicked() {
                 app.refresh_devices();
             }
             let room = ui.available_width() - 16.0;
-            let w = (room * 0.58).clamp(60.0, 240.0);
+            let show_theme = room > 260.0;
+            let w = if show_theme { (room * 0.58).clamp(60.0, 240.0) } else { room.clamp(60.0, 240.0) };
             let theme_w = (room - w).clamp(60.0, 170.0);
             let current = app.input.and_then(|i| app.inputs.devices.get(i)).map_or("No input devices found".to_string(), |d| d.label.clone());
             let mut pick = None;
@@ -155,14 +186,21 @@ fn header_bar(app: &mut App, ui: &mut Ui, narrow: bool) {
             if let Some(i) = pick {
                 app.select_input(i);
             }
-            ui.allocate_ui_with_layout(Vec2::new(theme_w, 28.0), Layout::left_to_right(Align::Center), |ui| {
-                ui.set_max_width(theme_w);
-                egui::ComboBox::from_id_salt("theme").width(theme_w).truncate().selected_text(t.name).show_ui(ui, |ui| {
-                    for (i, th) in THEMES.iter().enumerate() {
-                        ui.selectable_value(&mut app.theme, i, th.name);
-                    }
-                });
-            });
+            if show_theme {
+                theme_picker(app, ui, theme_w);
+            }
+        });
+    });
+}
+
+pub fn theme_picker(app: &mut App, ui: &mut Ui, w: f32) {
+    let name = app.t().name;
+    ui.allocate_ui_with_layout(Vec2::new(w, 28.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_max_width(w);
+        egui::ComboBox::from_id_salt("theme").width(w).truncate().selected_text(name).show_ui(ui, |ui| {
+            for (i, th) in THEMES.iter().enumerate() {
+                ui.selectable_value(&mut app.theme, i, th.name);
+            }
         });
     });
 }
@@ -232,6 +270,7 @@ fn readouts(app: &mut App, ui: &mut Ui, r: Rect) {
         let (text, c, pulse) = match live {
             _ if app.replaying => ("Replaying", t.accent, None),
             Some(f) if f.voiced => ("Voiced", t.good, Some(app.time() * 5.0)),
+            Some(f) if f.bleed => ("Tone bleed", t.tone, None),
             Some(f) if f.gated => ("Unvoiced · quiet", t.muted, None),
             Some(_) => ("Unvoiced", t.warn, None),
             None => ("Idle", t.muted, None),
@@ -265,7 +304,7 @@ fn graph_card(app: &mut App, ui: &mut Ui, r: Rect) {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let label = if app.paused { "Resume" } else { "Pause" };
-                if ui.button(label).on_hover_text("Freeze the trace to inspect it. Stats keep recording.").clicked() {
+                if ui.button(label).on_hover_text("Freeze the trace to inspect it. Stats keep recording. (P)").clicked() {
                     app.set_paused(!app.paused);
                 }
                 match app.view {
@@ -291,7 +330,10 @@ fn graph_card(app: &mut App, ui: &mut Ui, r: Rect) {
                             }
                         });
                     }
-                    View::Harmonics => {}
+                    View::Harmonics => {
+                        toggle(ui, t, &mut app.harmonics.corrected, "Formant-corrected")
+                            .on_hover_text("Remove the estimated effect of F1 and F2 from H1–H2 (C)");
+                    }
                 }
             });
         });
@@ -322,7 +364,7 @@ fn graph_card(app: &mut App, ui: &mut Ui, r: Rect) {
     });
 
     let well = Rect::from_min_max(Pos2::new(r.left(), head.bottom() + 6.0), Pos2::new(r.right(), foot.top() - 6.0));
-    let strip_h = if well.height() > 300.0 { 72.0 } else { 52.0 };
+    let strip_h = if well.height() > 300.0 { 72.0 } else if well.height() > 200.0 { 52.0 } else { 40.0 };
     let strip = Rect::from_min_max(Pos2::new(well.left(), well.bottom() - strip_h), well.max);
     let view = Rect::from_min_max(well.min, Pos2::new(well.right(), strip.top() - 4.0));
     if view.height() > 60.0 {
@@ -374,7 +416,8 @@ fn drawers(app: &mut App, ctx: &Context, body: Rect, play_top: f32) {
         other => {
             let (title, w) = match other {
                 Drawer::Settings => ("Settings", 340.0),
-                Drawer::History => ("Recent Sessions", 360.0),
+                Drawer::History => ("Recent Sessions", 440.0),
+                Drawer::Shortcuts => ("Keyboard Shortcuts", 340.0),
                 _ => ("Training", 340.0),
             };
             let w = f32::min(w, body.width());
@@ -407,6 +450,7 @@ fn drawers(app: &mut App, ctx: &Context, body: Rect, play_top: f32) {
                 Drawer::Settings => settings_drawer::settings(app, ui),
                 Drawer::History => history_modal::show(app, ui),
                 Drawer::Training => settings_drawer::training(app, ui),
+                Drawer::Shortcuts => shortcuts::show(app, ui),
             }
         });
     });

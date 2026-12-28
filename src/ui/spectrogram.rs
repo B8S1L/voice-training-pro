@@ -213,13 +213,12 @@ impl SpectrogramView {
             }
             last = y;
             p.line_segment([Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)], stroke(1.0, alpha(t.muted, 0.18)));
-            p.text(Pos2::new(plot.left() - 6.0, y), Align2::RIGHT_CENTER, super::khz(hz), mono(10.0), t.muted);
+            p.text(Pos2::new(plot.left() - 6.0, y), Align2::RIGHT_CENTER, super::khz(hz).as_str(), mono(10.0), t.muted);
         }
         let span = self.buffer.span;
         for s in (0..=10).step_by(2) {
             let x = plot.right() - plot.width() * (s as f64 / span) as f32;
-            let label = if s == 0 { "now".to_string() } else { format!("-{s}s") };
-            p.text(Pos2::new(x, plot.bottom() + 3.0), Align2::CENTER_TOP, label, mono(10.0), t.muted);
+            p.text(Pos2::new(x, plot.bottom() + 3.0), Align2::CENTER_TOP, super::widgets::time_tick(s), mono(10.0), t.muted);
         }
 
         if self.show_markers && self.has_image {
@@ -227,12 +226,11 @@ impl SpectrogramView {
             let step = plot.width() / n as f32;
             let markers = [(0, "F1", t.text), (1, "F2", t.bad), (2, "Centroid", t.tone)];
             for (k, _, c) in markers {
-                let mut run: Vec<Pos2> = Vec::new();
+                let mut run: Vec<Pos2> = Vec::with_capacity(n / 2 + 1);
                 let flush = |run: &mut Vec<Pos2>| {
                     if run.len() > 1 {
-                        let pts = std::mem::take(run);
-                        p.add(Shape::line(pts.clone(), stroke(3.5, alpha(t.inset, 0.7))));
-                        p.add(Shape::line(pts, stroke(1.6, c)));
+                        p.add(Shape::line(run.clone(), stroke(3.5, alpha(t.inset, 0.7))));
+                        p.add(Shape::line(run.clone(), stroke(1.6, c)));
                     }
                     run.clear();
                 };

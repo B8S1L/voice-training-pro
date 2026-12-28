@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.2.0] - 2026-12-28
+
+### Added
+
+- **Formant-corrected H1–H2** using the Iseli & Alwan (2004) correction, with a toggle back to the raw
+  value.
+- **Keyboard shortcuts** for listening, pausing, replay, the tone, views and drawers, plus a shortcut
+  list.
+- **Progress charts** across saved sessions for time in target, median pitch, spread and practice time.
+- **Tone-bleed filtering** that ignores frames where the microphone only hears the reference tone.
+- **Replay retention** that wipes the recording after listening stops (5 minutes by default).
+- **Automatic interface scaling** for small windows and a manual interface size setting.
+- **Packaging:** an AppImage build script, an AUR PKGBUILD, a desktop launcher and a release workflow.
+
+### Changed
+
+- Long-session stats now use 0.05 Hz bins instead of 1 Hz.
+- The octave-jump guard folds brief octave jumps back into the previous octave instead of dropping them.
+- Microphone disconnects are detected in about a second, with a background device-presence check.
+- ALSA devices have readable names and no duplicate entries.
+- Short and narrow layouts are tighter, and the theme picker is also available in Settings.
+- Fewer allocations while drawing, and a lower redraw rate while the window is in the background.
+
 ## [1.1.0] - 2026-12-28
 
 First release of the native Rust rewrite. It matches the feature set of the Python/Qt 1.1.0 prototype.

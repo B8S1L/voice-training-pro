@@ -1,0 +1,56 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    # An older base keeps the AppImage usable on more distributions.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install audio and graphics system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libasound2-dev file \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxrandr-dev libxi-dev libgl1-mesa-dev
+
+      - name: Install Rust
+        run: rustup update stable && rustup default stable
+
+      - name: Check version
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          test "v$version" = "$GITHUB_REF_NAME"
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          name="voice-training-pro-$version-x86_64-linux"
+          mkdir -p "$name"
+          cp target/release/voice-training-pro README.md LICENSE packaging/voice-training-pro.desktop packaging/voice-training-pro.svg "$name/"
+          tar -czf "dist/$name.tar.gz" "$name"
+          packaging/appimage/build-appimage.sh target/release/voice-training-pro dist
+          (cd dist && sha256sum -- *.tar.gz *.AppImage > SHA256SUMS)
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Voice Training Pro $GITHUB_REF_NAME" --generate-notes

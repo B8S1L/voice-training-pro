@@ -11,7 +11,7 @@ use crate::dsp::{hz_to_note, midi_to_hz, PITCH_MAX, PITCH_MIN};
 use crate::training::TONE_PRESETS;
 
 fn stacked(width: f32) -> bool {
-    width < 700.0
+    width < 660.0
 }
 
 pub fn height(width: f32) -> f32 {
@@ -25,7 +25,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         let mid = r.top() + 84.0;
         (Rect::from_min_max(r.min, Pos2::new(r.right(), mid)), Rect::from_min_max(Pos2::new(r.left(), mid + 8.0), r.max))
     } else {
-        let split = r.right() - if r.width() < 860.0 { 240.0 } else { 270.0 };
+        let split = r.right() - if r.width() < 700.0 { 220.0 } else if r.width() < 860.0 { 240.0 } else { 270.0 };
         ui.painter().line_segment([Pos2::new(split - 10.0, r.top()), Pos2::new(split - 10.0, r.bottom())], stroke(1.0, t.line(1.0)));
         (Rect::from_min_max(r.min, Pos2::new(split - 22.0, r.bottom())), Rect::from_min_max(Pos2::new(split, r.top()), r.max))
     };
@@ -70,7 +70,7 @@ fn tone(app: &mut App, ui: &mut Ui) {
             }
         });
         let on = app.tone.is_playing();
-        if action(ui, t, if on { "Stop Tone" } else { "Play Tone" }, on, true, 92.0).clicked() {
+        if action(ui, t, if on { "Stop Tone" } else { "Play Tone" }, on, true, 92.0).on_hover_text("Play or stop the reference tone (T)").clicked() {
             app.toggle_tone();
         }
         if action(ui, t, "Center", false, true, 60.0).on_hover_text("Set the tone to the middle of the target range").clicked() {
@@ -96,6 +96,9 @@ fn replay(app: &mut App, ui: &mut Ui) {
     let text = if app.replaying {
         let d = app.replay.duration();
         format!("Playing {:.1} / {d:.1} s", app.replay.progress() * d)
+    } else if let Some(left) = app.retention_left() {
+        let left = left.ceil() as u64;
+        format!("{buffered:.1} s · wipes in {}:{:02}", left / 60, left % 60)
     } else {
         format!("{buffered:.1} s of {REPLAY_SECONDS:.0} s in memory")
     };
@@ -105,7 +108,7 @@ fn replay(app: &mut App, ui: &mut Ui) {
         let label = if app.replaying { "Stop Replay".to_string() } else { format!("Replay Last {:.0}s", app.replay.length_seconds) };
         let w = (ui.available_width() - 72.0).max(120.0);
         if action(ui, t, &label, app.replaying, enabled, w)
-            .on_hover_text("Play back the most recent audio held in memory. Capture pauses during replay.")
+            .on_hover_text("Play back the most recent audio held in memory. Capture pauses during replay. (R)")
             .clicked()
         {
             app.toggle_replay();

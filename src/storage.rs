@@ -51,6 +51,10 @@ pub struct Settings {
     pub glide: (bool, f64, f64),
     pub spectrogram: (f64, bool),
     pub notes: String,
+    pub formant_correction: bool,
+    pub ignore_bleed: bool,
+    pub replay_retention: f64,
+    pub ui_scale: f64,
 }
 
 impl Default for Settings {
@@ -75,6 +79,10 @@ impl Default for Settings {
             glide: (false, 110.0, 220.0),
             spectrogram: (6000.0, false),
             notes: String::new(),
+            formant_correction: true,
+            ignore_bleed: true,
+            replay_retention: 300.0,
+            ui_scale: 1.0,
         }
     }
 }

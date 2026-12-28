@@ -176,3 +176,65 @@ impl DrillStepper {
         }
     }
 }
+
+/// Metric plotted by the progress chart.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ProgressMetric {
+    InTarget,
+    Median,
+    Spread,
+    Practice,
+}
+
+impl ProgressMetric {
+    pub const ALL: [ProgressMetric; 4] = [Self::InTarget, Self::Median, Self::Spread, Self::Practice];
+    pub const NAMES: [&'static str; 4] = ["In target", "Median", "Spread", "Time"];
+
+    pub fn value(self, s: &Summary) -> f64 {
+        match self {
+            Self::InTarget => s.in_target_pct,
+            Self::Median => s.median_hz,
+            Self::Spread => s.spread_st,
+            Self::Practice => s.voiced_seconds / 60.0,
+        }
+    }
+
+    pub fn unit(self) -> &'static str {
+        match self {
+            Self::InTarget => "%",
+            Self::Median => " Hz",
+            Self::Spread => " st",
+            Self::Practice => " min",
+        }
+    }
+
+    /// Vertical range that fits every session.
+    pub fn range(self, h: &[Summary]) -> (f64, f64) {
+        match self {
+            Self::InTarget => (0.0, 100.0),
+            Self::Spread | Self::Practice => {
+                let hi = h.iter().map(|s| self.value(s)).fold(0.0, f64::max);
+                (0.0, (hi * 1.15).max(1.0))
+            }
+            Self::Median => {
+                let lo = h.iter().map(|s| if s.target_low_hz > 0.0 { s.median_hz.min(s.target_low_hz) } else { s.median_hz }).fold(f64::INFINITY, f64::min);
+                let hi = h.iter().map(|s| s.median_hz.max(s.target_high_hz)).fold(0.0, f64::max);
+                if !lo.is_finite() {
+                    return (PITCH_MIN, PITCH_MAX);
+                }
+                let pad = ((hi - lo) * 0.1).max(10.0);
+                ((lo - pad).max(0.0), hi + pad)
+            }
+        }
+    }
+
+    /// Change between the average of the earliest and latest sessions.
+    pub fn trend(self, h: &[Summary]) -> Option<f64> {
+        if h.len() < 2 {
+            return None;
+        }
+        let k = (h.len() / 3).clamp(1, 5);
+        let avg = |part: &[Summary]| part.iter().map(|s| self.value(s)).sum::<f64>() / part.len() as f64;
+        Some(avg(&h[h.len() - k..]) - avg(&h[..k]))
+    }
+}

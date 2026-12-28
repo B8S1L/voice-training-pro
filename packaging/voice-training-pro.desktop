@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Voice Training Pro
+GenericName=Voice Trainer
+Comment=Real-time voice training and biofeedback
+Exec=voice-training-pro
+Icon=voice-training-pro
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=voice;pitch;training;speech;
+StartupWMClass=voice-training-pro

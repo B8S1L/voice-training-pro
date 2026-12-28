@@ -319,6 +319,8 @@ pub struct ResonanceAnalyzer {
     auto: Vec<f64>,
     coeffs: Vec<f64>,
     roots: Vec<C64>,
+    /// Bandwidths of the most recent F1 and F2 estimates.
+    pub bandwidths: (f64, f64),
 }
 
 impl ResonanceAnalyzer {
@@ -358,6 +360,7 @@ impl ResonanceAnalyzer {
             auto: vec![0.0; order + 1],
             coeffs: vec![0.0; order + 1],
             roots: vec![C64::default(); order],
+            bandwidths: (0.0, 0.0),
         }
     }
 
@@ -439,6 +442,7 @@ impl ResonanceAnalyzer {
         }
         poly_roots(&self.coeffs, &mut self.roots);
         let (mut f1, mut f2) = (f64::INFINITY, f64::INFINITY);
+        let (mut b1, mut b2) = (0.0, 0.0);
         for r in &self.roots {
             if r.im <= 0.01 {
                 continue;
@@ -448,12 +452,16 @@ impl ResonanceAnalyzer {
             if f > 150.0 && f < self.lpc_rate / 2.0 - 100.0 && bw < 500.0 {
                 if f < f1 {
                     f2 = f1;
+                    b2 = b1;
                     f1 = f;
+                    b1 = bw;
                 } else if f < f2 {
                     f2 = f;
+                    b2 = bw;
                 }
             }
         }
+        self.bandwidths = (b1, b2);
         let fin = |v: f64| if v.is_finite() { v } else { 0.0 };
         (fin(f1), fin(f2))
     }
@@ -676,11 +684,13 @@ pub struct OctaveGuard {
     reference: f64,
     held: u32,
     silent: u32,
+    /// Number of frames folded back into the previous octave.
+    pub corrected: u64,
 }
 
 impl Default for OctaveGuard {
     fn default() -> Self {
-        Self { enabled: false, max_hold: 3, trust: 0.95, reference: 0.0, held: 0, silent: 0 }
+        Self { enabled: false, max_hold: 3, trust: 0.95, reference: 0.0, held: 0, silent: 0, corrected: 0 }
     }
 }
 
@@ -705,8 +715,13 @@ impl OctaveGuard {
         if self.reference > 0.0 {
             let semis = (12.0 * (r.hz / self.reference).log2()).abs();
             if (semis - 12.0).abs() <= 1.5 && r.confidence < self.trust && self.held < self.max_hold {
-                self.held += 1;
-                return PitchResult { hz: 0.0, confidence: r.confidence };
+                // Fold the frame back into the previous octave instead of discarding it.
+                let folded = if r.hz > self.reference { r.hz / 2.0 } else { r.hz * 2.0 };
+                if (PITCH_MIN..=PITCH_MAX).contains(&folded) {
+                    self.held += 1;
+                    self.corrected += 1;
+                    return PitchResult { hz: folded, confidence: r.confidence };
+                }
             }
         }
         self.held = 0;
@@ -725,6 +740,47 @@ pub struct Harmonics {
     pub freqs: [f32; HARMONIC_COUNT],
     pub levels_db: [f32; HARMONIC_COUNT],
     pub h1_h2_db: f32,
+    /// H1–H2 with the estimated F1 and F2 contributions removed.
+    pub corrected_h1_h2_db: f32,
+    pub corrected: bool,
+}
+
+/// Gain in dB that a two-pole formant resonance adds at `f` (Iseli & Alwan, 2004).
+pub fn formant_gain_db(f: f64, formant: f64, bandwidth: f64, fs: f64) -> f64 {
+    let r = (-PI * bandwidth / fs).exp();
+    let phi = 2.0 * PI * formant / fs;
+    let w = 2.0 * PI * f / fs;
+    let num = r * r + 1.0 - 2.0 * r * phi.cos();
+    let a = r * r + 1.0 - 2.0 * r * (phi - w).cos();
+    let b = r * r + 1.0 - 2.0 * r * (phi + w).cos();
+    20.0 * (num / (a * b).sqrt()).log10()
+}
+
+/// LPC bandwidths are noisy, so keep them near typical vowel values.
+fn typical_bandwidth(formant: f64, measured: f64) -> f64 {
+    let expected = 80.0 + formant / 20.0;
+    if measured <= 0.0 {
+        expected
+    } else {
+        (0.5 * (measured + expected)).clamp(expected * 0.6, expected * 1.6)
+    }
+}
+
+/// Amount to add to raw H1–H2 to cancel the formant contribution.
+pub fn h1_h2_correction(f0: f64, formants: [(f64, f64); 2]) -> Option<f64> {
+    if f0 <= 0.0 || formants[0].0 <= 0.0 {
+        return None;
+    }
+    const FS: f64 = 11025.0;
+    let mut total = 0.0;
+    for (fi, bw) in formants {
+        if fi <= 0.0 {
+            continue;
+        }
+        let bw = typical_bandwidth(fi, bw);
+        total += formant_gain_db(2.0 * f0, fi, bw, FS) - formant_gain_db(f0, fi, bw, FS);
+    }
+    Some(total.clamp(-15.0, 15.0))
 }
 
 pub fn harmonic_cue(h1_h2_db: f32) -> &'static str {
@@ -735,6 +791,11 @@ pub fn harmonic_cue(h1_h2_db: f32) -> &'static str {
     } else {
         "Balanced"
     }
+}
+
+/// Cue for formant-corrected H1–H2, which usually sits a little above the raw value.
+pub fn corrected_cue(h1_h2_db: f32) -> &'static str {
+    harmonic_cue(h1_h2_db - 2.0)
 }
 
 pub struct HarmonicTracker {
@@ -817,7 +878,7 @@ impl HarmonicTracker {
         self.active = true;
         self.f0 = f0;
         let h1_h2_db = if freqs[1] > 0.0 { self.levels[0] - self.levels[1] } else { 0.0 };
-        Some(Harmonics { freqs, levels_db: self.levels, h1_h2_db })
+        Some(Harmonics { freqs, levels_db: self.levels, h1_h2_db, corrected_h1_h2_db: h1_h2_db, corrected: false })
     }
 }
 
@@ -837,6 +898,8 @@ pub struct AnalysisFrame {
     pub centroid: f64,
     pub spectrum: Option<SpectrumColumn>,
     pub harmonics: Option<Harmonics>,
+    /// The frame was dominated by the reference tone leaking into the microphone.
+    pub bleed: bool,
 }
 
 pub struct VoiceAnalyzer {
@@ -850,8 +913,13 @@ pub struct VoiceAnalyzer {
     pub octave_guard: OctaveGuard,
     pub harmonics: HarmonicTracker,
     pub noise_gate_db: f64,
+    /// Frequency of the reference tone while it plays, or 0.
+    pub tone_hz: f64,
     f1: f64,
     f2: f64,
+    b1: f64,
+    b2: f64,
+    correction: Option<f64>,
     centroid: f64,
 }
 
@@ -879,8 +947,12 @@ impl VoiceAnalyzer {
             octave_guard: OctaveGuard::default(),
             harmonics: HarmonicTracker::new(sample_rate, window_size),
             noise_gate_db: -50.0,
+            tone_hz: 0.0,
             f1: 0.0,
             f2: 0.0,
+            b1: 0.0,
+            b2: 0.0,
+            correction: None,
             centroid: 0.0,
         }
     }
@@ -899,6 +971,11 @@ impl VoiceAnalyzer {
         if result.voiced() && self.resonance.high_band_ratio() > 0.5 {
             result.hz = 0.0;
         }
+        if result.voiced() && self.tone_hz > 0.0 && self.is_tone_bleed(result.hz) {
+            self.smoother.reset();
+            self.harmonics.reset();
+            return AnalysisFrame { t, dbfs, confidence: result.confidence, spectrum: Some(column), bleed: true, ..Default::default() };
+        }
         result = self.octave_guard.check(result);
         if !result.voiced() {
             self.smoother.reset();
@@ -910,7 +987,25 @@ impl VoiceAnalyzer {
         let centroid = self.resonance.centroid();
         self.f1 = ema(self.f1, f1);
         self.f2 = ema(self.f2, f2);
+        let (b1, b2) = self.resonance.bandwidths;
+        self.b1 = ema(self.b1, b1);
+        self.b2 = ema(self.b2, b2);
         self.centroid = ema(self.centroid, centroid);
+        let fresh = !self.harmonics.active;
+        let mut harmonics = self.harmonics.update(&self.resonance.power, result.hz);
+        if fresh {
+            self.correction = None;
+        }
+        if let Some(h) = harmonics.as_mut() {
+            if h.freqs[1] > 0.0 && f1 > 0.0 {
+                if let Some(c) = h1_h2_correction(result.hz, [(self.f1, self.b1), (self.f2, self.b2)]) {
+                    let c = self.correction.map_or(c, |prev| prev + 0.35 * (c - prev));
+                    self.correction = Some(c);
+                    h.corrected_h1_h2_db = h.h1_h2_db + c as f32;
+                    h.corrected = true;
+                }
+            }
+        }
         AnalysisFrame {
             t,
             pitch: result.hz,
@@ -923,8 +1018,19 @@ impl VoiceAnalyzer {
             f2: self.f2,
             centroid: self.centroid,
             spectrum: Some(column),
-            harmonics: self.harmonics.update(&self.resonance.power, result.hz),
+            harmonics,
+            bleed: false,
         }
+    }
+
+    /// The tone is a pure sine, so a frame at its pitch with almost no overtones is leakage.
+    fn is_tone_bleed(&self, hz: f64) -> bool {
+        if (12.0 * (hz / self.tone_hz).log2()).abs() > 0.35 {
+            return false;
+        }
+        let (freqs, peaks) = self.harmonics.measure(&self.resonance.power, self.tone_hz);
+        let overtones: f64 = (1..HARMONIC_COUNT).filter(|&k| freqs[k] > 0.0).map(|k| peaks[k]).sum();
+        peaks[0] > 0.0 && overtones < peaks[0] * 0.01
     }
 }
 
@@ -937,6 +1043,7 @@ pub struct DetectionParams {
     pub smoothing: AtomicBool,
     pub smoothing_window: AtomicUsize,
     pub octave_guard: AtomicBool,
+    pub tone_hz: AtomicF32,
 }
 
 impl Default for DetectionParams {
@@ -947,6 +1054,7 @@ impl Default for DetectionParams {
             smoothing: AtomicBool::new(true),
             smoothing_window: AtomicUsize::new(5),
             octave_guard: AtomicBool::new(false),
+            tone_hz: AtomicF32::new(0.0),
         }
     }
 }
@@ -954,6 +1062,7 @@ impl Default for DetectionParams {
 impl DetectionParams {
     fn apply(&self, a: &mut VoiceAnalyzer) {
         a.noise_gate_db = self.noise_gate.load() as f64;
+        a.tone_hz = self.tone_hz.load() as f64;
         a.detector.confidence_threshold = self.confidence.load() as f64;
         a.smoother.enabled = self.smoothing.load(Ordering::Relaxed);
         let len = self.smoothing_window.load(Ordering::Relaxed);
@@ -1109,6 +1218,10 @@ pub struct Intonation {
 
 pub const HISTOGRAM_BINS: usize = 450;
 pub const EXACT_STATS_LIMIT: usize = 15000;
+/// 0.05 Hz bins used for long-session medians, percentiles and time in target.
+const FINE_PER_BIN: usize = 20;
+const FINE_BINS: usize = HISTOGRAM_BINS * FINE_PER_BIN;
+const FINE_WIDTH: f64 = (PITCH_MAX - PITCH_MIN) / FINE_BINS as f64;
 
 pub fn semitones(low: f64, high: f64) -> f64 {
     if low <= 0.0 || high <= 0.0 {
@@ -1172,6 +1285,7 @@ pub struct SessionStats {
     values: Vec<f32>,
     exact: bool,
     bins: [u64; HISTOGRAM_BINS],
+    fine: Box<[u32]>,
     count: u64,
     sum: f64,
     semi_mean: f64,
@@ -1195,6 +1309,7 @@ impl SessionStats {
             values: Vec::with_capacity(exact_limit),
             exact: true,
             bins: [0; HISTOGRAM_BINS],
+            fine: vec![0; FINE_BINS].into_boxed_slice(),
             count: 0,
             sum: 0.0,
             semi_mean: 0.0,
@@ -1208,6 +1323,7 @@ impl SessionStats {
         self.values.clear();
         self.exact = true;
         self.bins = [0; HISTOGRAM_BINS];
+        self.fine.fill(0);
         self.count = 0;
         self.sum = 0.0;
         self.semi_mean = 0.0;
@@ -1243,6 +1359,8 @@ impl SessionStats {
         let width = (PITCH_MAX - PITCH_MIN) / HISTOGRAM_BINS as f64;
         let idx = (((hz - PITCH_MIN) / width) as i64).clamp(0, HISTOGRAM_BINS as i64 - 1) as usize;
         self.bins[idx] += 1;
+        let fi = (((hz - PITCH_MIN) / FINE_WIDTH) as i64).clamp(0, FINE_BINS as i64 - 1) as usize;
+        self.fine[fi] = self.fine[fi].saturating_add(1);
         self.count += 1;
         self.sum += hz;
         let semi = 12.0 * (hz / PITCH_MIN).log2();
@@ -1271,14 +1389,15 @@ impl SessionStats {
             };
             (inside, median)
         } else {
-            let width = (PITCH_MAX - PITCH_MIN) / HISTOGRAM_BINS as f64;
             let inside = self
-                .bins
+                .fine
                 .iter()
                 .enumerate()
+                .filter(|(_, &c)| c > 0)
                 .map(|(i, &c)| {
-                    let (a, b) = (Self::edge(i), Self::edge(i + 1));
-                    c as f64 * ((b.min(high) - a.max(low)) / width).clamp(0.0, 1.0)
+                    let a = PITCH_MIN + i as f64 * FINE_WIDTH;
+                    let b = a + FINE_WIDTH;
+                    c as f64 * ((b.min(high) - a.max(low)) / FINE_WIDTH).clamp(0.0, 1.0)
                 })
                 .sum();
             (inside, self.percentile(50.0))
@@ -1298,22 +1417,19 @@ impl SessionStats {
             return 0.0;
         }
         let rank = q.clamp(0.0, 100.0) / 100.0 * self.count as f64;
-        let width = (PITCH_MAX - PITCH_MIN) / HISTOGRAM_BINS as f64;
-        let mut cum = 0u64;
-        let mut i = HISTOGRAM_BINS - 1;
-        for (k, &c) in self.bins.iter().enumerate() {
-            cum += c;
-            if cum as f64 >= rank {
-                i = k;
-                break;
+        let mut before = 0u64;
+        for (i, &c) in self.fine.iter().enumerate() {
+            if c == 0 {
+                continue;
             }
+            let c = c as u64;
+            if (before + c) as f64 >= rank {
+                let frac = ((rank - before as f64) / c as f64).clamp(0.0, 1.0);
+                return PITCH_MIN + (i as f64 + frac) * FINE_WIDTH;
+            }
+            before += c;
         }
-        if self.bins[i] == 0 {
-            i = self.bins.iter().position(|&c| c > 0).unwrap_or(0);
-        }
-        let before: u64 = self.bins[..i].iter().sum();
-        let frac = ((rank - before as f64) / self.bins[i] as f64).clamp(0.0, 1.0);
-        Self::edge(i) + frac * width
+        self.max.min(PITCH_MAX)
     }
     pub fn intonation(&self) -> Intonation {
         if self.count == 0 {

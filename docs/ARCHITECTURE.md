@@ -14,7 +14,7 @@ microphone ─▶ cpal callback ─▶ lock-free SPSC ring ─▶ DSP worker ─
 | `src/playback.rs` | Output streams, the reference tone and replay |
 | `src/dsp.rs` | Pitch, spectrum, formants, harmonics, the worker thread and session stats |
 | `src/app.rs` | Application state and the capture, playback and storage flows |
-| `src/training.rs` | Target bands, glide markers, drill stepper and history rows |
+| `src/training.rs` | Target bands, glide markers, drill stepper, history rows and progress metrics |
 | `src/prompts.rs` | Passages, drills and phrase splitting |
 | `src/storage.rs` | Opt-in JSON settings and history |
 | `src/themes.rs` | The five colour themes |
@@ -27,7 +27,8 @@ microphone ─▶ cpal callback ─▶ lock-free SPSC ring ─▶ DSP worker ─
   overflow counter goes up and the extra samples are dropped.
 - The DSP worker drains the ring, zeroes the slots it read, and analyses a window every 20 ms.
 - Detection settings reach the worker through atomics.
-- The UI only redraws continuously while something is moving.
+- The UI only redraws continuously while something is moving, and slows to 20 fps in the background.
+- A background thread checks every 0.4 s that the active microphone is still present.
 
 ## Analysis
 
@@ -41,7 +42,15 @@ microphone ─▶ cpal callback ─▶ lock-free SPSC ring ─▶ DSP worker ─
 - **Harmonics:** the strongest peak near each multiple of f0 is refined with parabolic interpolation.
   Levels are in dB relative to H1 and are smoothed over time. H1–H2 of 6 dB or more reads as
   "Lighter / softer", −3 dB or less as "Heavier / brighter", and anything between as "Balanced".
-- **Stats:** exact values for the first 15,000 voiced frames (5 minutes), then 450 bins of 1 Hz.
+- **Formant correction:** each of F1 and F2 is modelled as a two-pole resonance (Iseli & Alwan, 2004).
+  The difference between the gain at H2 and at H1 is added back to H1–H2, clamped to ±15 dB. The
+  corrected cue uses thresholds 2 dB higher than the raw one.
+- **Octave-jump guard:** a low-confidence jump of about 12 semitones is folded back into the previous
+  octave for up to three frames.
+- **Tone bleed:** while the tone plays, a frame within 0.35 semitones of the tone whose overtones hold
+  less than 1% of the fundamental's power is treated as leakage.
+- **Stats:** exact values for the first 15,000 voiced frames (5 minutes), then 9,000 bins of 0.05 Hz.
+  The 1 Hz bins remain for the histogram display and CSV export.
 
 ## Playback
 

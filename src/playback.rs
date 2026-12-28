@@ -13,6 +13,11 @@ use crate::audio::{stream_candidates, AtomicF32, AudioDevice, AudioResult, Direc
 pub const REPLAY_LENGTHS: [f64; 4] = [5.0, 10.0, 15.0, 30.0];
 pub const DEFAULT_REPLAY_LENGTH: f64 = 10.0;
 
+/// How long the recording stays in memory after listening stops, in seconds.
+/// 0 wipes immediately and a negative value keeps it until the app closes.
+pub const RETENTION_CHOICES: [(f64, &str); 4] = [(0.0, "On stop"), (60.0, "1 min"), (300.0, "5 min"), (-1.0, "Never")];
+pub const DEFAULT_RETENTION: f64 = 300.0;
+
 /// A mono sample source rendered inside the output callback.
 pub trait Renderer: Send + 'static {
     fn begin_block(&mut self, frames: usize);

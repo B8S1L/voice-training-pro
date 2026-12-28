@@ -43,8 +43,71 @@ pub fn card<R>(ui: &mut Ui, t: &Theme, pad: i8, add: impl FnOnce(&mut Ui) -> R) 
         .inner
 }
 
+/// Short label formatted on the stack.
+pub struct Label {
+    buf: [u8; 64],
+    len: usize,
+}
+
+impl Label {
+    pub fn new(args: std::fmt::Arguments) -> Self {
+        use std::fmt::Write;
+        let mut l = Self { buf: [0; 64], len: 0 };
+        let _ = l.write_fmt(args);
+        l
+    }
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
+    }
+    pub fn uppercase(text: &str) -> Self {
+        use std::fmt::Write;
+        let mut l = Self { buf: [0; 64], len: 0 };
+        for c in text.chars().flat_map(char::to_uppercase) {
+            if l.write_char(c).is_err() {
+                break;
+            }
+        }
+        l
+    }
+}
+
+impl std::fmt::Write for Label {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let end = self.len + s.len();
+        if end > self.buf.len() {
+            return Err(std::fmt::Error);
+        }
+        self.buf[self.len..end].copy_from_slice(s.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
+macro_rules! label {
+    ($($arg:tt)*) => { $crate::ui::widgets::Label::new(format_args!($($arg)*)) };
+}
+pub(crate) use label;
+
+pub fn time_tick(s: i32) -> &'static str {
+    match s {
+        0 => "now",
+        2 => "-2s",
+        4 => "-4s",
+        6 => "-6s",
+        8 => "-8s",
+        _ => "-10s",
+    }
+}
+
+fn mesh(vertices: usize, indices: usize) -> Mesh {
+    let mut m = Mesh::default();
+    m.vertices.reserve_exact(vertices);
+    m.indices.reserve_exact(indices);
+    m
+}
+
 pub fn section(ui: &mut Ui, t: &Theme, text: &str) -> Response {
-    ui.label(RichText::new(text.to_uppercase()).font(sans(10.5)).color(t.muted).strong())
+    ui.label(RichText::new(Label::uppercase(text).as_str()).font(sans(10.5)).color(t.muted).strong())
 }
 
 pub fn mono_label(ui: &mut Ui, text: impl Into<String>, px: f32, c: Color32) -> Response {
@@ -166,7 +229,18 @@ pub fn param(
 }
 
 pub fn dashed(p: &Painter, a: Pos2, b: Pos2, s: Stroke, dash: f32, gap: f32) {
-    p.extend(Shape::dashed_line(&[a, b], s, dash, gap));
+    let d = b - a;
+    let len = d.length();
+    if len <= 0.0 || dash <= 0.0 {
+        return;
+    }
+    let dir = d / len;
+    let mut at = 0.0;
+    while at < len {
+        let end = (at + dash).min(len);
+        p.line_segment([a + dir * at, a + dir * end], s);
+        at += dash + gap;
+    }
 }
 
 pub fn readout_box(p: &Painter, t: &Theme, bounds: Rect, x: f32, text: String) {
@@ -179,7 +253,7 @@ pub fn readout_box(p: &Painter, t: &Theme, bounds: Rect, x: f32, text: String) {
 }
 
 pub fn hgradient(p: &Painter, r: Rect, stops: &[(f32, Color32)]) {
-    let mut m = Mesh::default();
+    let mut m = mesh(stops.len() * 2, stops.len().saturating_sub(1) * 6);
     for (i, &(f, c)) in stops.iter().enumerate() {
         let x = r.left() + f * r.width();
         m.colored_vertex(Pos2::new(x, r.top()), c);
@@ -194,7 +268,7 @@ pub fn hgradient(p: &Painter, r: Rect, stops: &[(f32, Color32)]) {
 }
 
 pub fn vgradient(p: &Painter, r: Rect, top: Color32, bottom: Color32) {
-    let mut m = Mesh::default();
+    let mut m = mesh(4, 6);
     m.colored_vertex(r.left_top(), top);
     m.colored_vertex(r.right_top(), top);
     m.colored_vertex(r.left_bottom(), bottom);
@@ -231,7 +305,7 @@ pub fn brand_mark(ui: &mut Ui, t: &Theme) {
 }
 
 pub fn status_pill(ui: &mut Ui, text: &str, c: Color32, pulse: Option<f32>) {
-    let g = ui.painter().layout_no_wrap(text.to_uppercase(), mono(11.0), c);
+    let g = ui.painter().layout_no_wrap(Label::uppercase(text).as_str().into(), mono(11.0), c);
     let (r, _) = ui.allocate_exact_size(Vec2::new(g.size().x + 34.0, 26.0), Sense::hover());
     let p = ui.painter();
     p.rect(r, 13, alpha(c, 0.13), stroke(1.0, alpha(c, 0.5)), StrokeKind::Inside);
@@ -498,6 +572,8 @@ pub fn histogram(ui: &mut Ui, t: &Theme, bars: &[u64; HIST_BARS], median: f64, b
     let peak = bars.iter().copied().max().unwrap_or(0);
     if peak > 0 {
         let w = r.width() / HIST_BARS as f32;
+        let n = bars.iter().filter(|&&c| c > 0).count();
+        let mut m = mesh(n * 4, n * 6);
         for (i, &c) in bars.iter().enumerate() {
             if c == 0 {
                 continue;
@@ -506,18 +582,24 @@ pub fn histogram(ui: &mut Ui, t: &Theme, bars: &[u64; HIST_BARS], median: f64, b
             let h = ((r.height() - 6.0) * c as f32 / peak as f32).max(1.5);
             let left = r.left() + i as f32 * w;
             let col = if mid >= band.0 && mid <= band.1 { t.good } else { t.accent2 };
-            p.rect_filled(Rect::from_min_max(Pos2::new(left, r.bottom() - h), Pos2::new(left + (w - 0.5).max(1.0), r.bottom())), 0, alpha(col, 0.85));
+            m.add_colored_rect(Rect::from_min_max(Pos2::new(left, r.bottom() - h), Pos2::new(left + (w - 0.5).max(1.0), r.bottom())), alpha(col, 0.85));
         }
+        p.add(m);
         if median > 0.0 {
             let mx = x_of(median);
             p.line_segment([Pos2::new(mx, r.top()), Pos2::new(mx, r.bottom())], stroke(1.5, t.text));
-            p.add(Shape::convex_polygon(vec![Pos2::new(mx - 4.0, r.top()), Pos2::new(mx + 4.0, r.top()), Pos2::new(mx, r.top() + 6.0)], t.text, Stroke::NONE));
+            let mut m = mesh(3, 3);
+            m.colored_vertex(Pos2::new(mx - 4.0, r.top()), t.text);
+            m.colored_vertex(Pos2::new(mx + 4.0, r.top()), t.text);
+            m.colored_vertex(Pos2::new(mx, r.top() + 6.0), t.text);
+            m.add_triangle(0, 1, 2);
+            p.add(m);
         }
     } else {
         p.text(r.center(), Align2::CENTER_CENTER, "No voiced audio yet", sans(11.0), t.faint);
     }
-    for hz in [50.0, 100.0, 200.0, 300.0, 500.0] {
+    for (hz, name) in [(50.0, "50"), (100.0, "100"), (200.0, "200"), (300.0, "300"), (500.0, "500")] {
         let x = x_of(hz).clamp(outer.left() + 10.0, outer.right() - 10.0);
-        p.text(Pos2::new(x, r.bottom() + 2.0), Align2::CENTER_TOP, format!("{hz:.0}"), mono(9.0), t.faint);
+        p.text(Pos2::new(x, r.bottom() + 2.0), Align2::CENTER_TOP, name, mono(9.0), t.faint);
     }
 }

@@ -11,7 +11,9 @@ use zeroize::{Zeroize, Zeroizing};
 
 pub const PREFERRED_SAMPLE_RATE: u32 = 44100;
 pub const REPLAY_SECONDS: f64 = 30.0;
-pub const STALL_SECONDS: f64 = 2.0;
+pub const STALL_SECONDS: f64 = 1.0;
+/// How often the watcher checks that the active microphone still exists.
+pub const PRESENCE_SECONDS: f64 = 0.4;
 pub(crate) const OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 pub type AudioResult<T> = Result<T, String>;
@@ -64,11 +66,7 @@ pub fn scan_devices() -> (DeviceList, DeviceList) {
 fn usable_device(host: cpal::HostId, id: &str) -> bool {
     match host {
         cpal::HostId::PulseAudio => !id.ends_with(".monitor"),
-        cpal::HostId::Alsa => {
-            matches!(id, "default" | "pipewire" | "pulse")
-                || id.starts_with("plughw:")
-                || id.starts_with("sysdefault:")
-        }
+        cpal::HostId::Alsa => matches!(id, "default" | "pipewire" | "pulse") || id.starts_with("plughw:"),
     }
 }
 
@@ -108,11 +106,75 @@ fn list_devices(host: &cpal::Host, all: &[cpal::Device], dir: Direction) -> Devi
     list
 }
 
+/// Readable name for an ALSA device.
+pub fn alsa_label(id: &str, desc: &str) -> String {
+    match id {
+        "default" => "System default".into(),
+        "pipewire" => "PipeWire".into(),
+        "pulse" => "PulseAudio".into(),
+        _ => {
+            let (card, dev) = desc.split_once(", ").unwrap_or((desc, ""));
+            let card = card.trim();
+            let dev = dev.trim();
+            if dev.is_empty() || dev == card || dev == "USB Audio" {
+                card.to_string()
+            } else {
+                format!("{card} · {dev}")
+            }
+        }
+    }
+}
+
+/// Watches whether the active input device is still present.
+struct PresenceWatcher {
+    stop: Arc<AtomicBool>,
+}
+
+impl PresenceWatcher {
+    fn start(id: cpal::DeviceId, shared: Arc<CaptureShared>) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let _ = std::thread::Builder::new().name("device-watch".into()).spawn(move || {
+            let Ok(host) = cpal::host_from_id(id.host()) else { return };
+            // Only trust the watcher once it has seen the device at least once.
+            let mut seen = false;
+            let mut misses = 0;
+            while !flag.load(Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_secs_f64(PRESENCE_SECONDS));
+                if flag.load(Ordering::Relaxed) {
+                    break;
+                }
+                let Ok(mut devices) = host.devices() else { continue };
+                if devices.any(|d| d.id().is_ok_and(|d| d == id)) {
+                    seen = true;
+                    misses = 0;
+                } else if seen {
+                    misses += 1;
+                    if misses >= 2 {
+                        shared.failed.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+        });
+        Self { stop }
+    }
+}
+
+impl Drop for PresenceWatcher {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 impl AudioDevice {
     fn new(name: String, api: &str, device: cpal::Device) -> Self {
         let shown = device.description().map(|d| d.name().to_string()).unwrap_or_else(|_| name.clone());
         let shown = shown.lines().next().unwrap_or(&name).to_string();
-        let label = if api == "ALSA" && shown != name { format!("{shown} [{name}] ({api})") } else { format!("{shown} ({api})") };
+        let shown = if api == "ALSA" { alsa_label(&name, &shown) } else { shown };
+        let label = format!("{shown} ({api})");
         Self { name, label, device }
     }
 
@@ -279,6 +341,7 @@ pub struct CaptureShared {
     overflow: AtomicU64,
     failed: AtomicBool,
     last_callback_ms: AtomicU64,
+    started: AtomicBool,
     epoch: Instant,
 }
 
@@ -289,6 +352,7 @@ impl CaptureShared {
             overflow: AtomicU64::new(0),
             failed: AtomicBool::new(false),
             last_callback_ms: AtomicU64::new(0),
+            started: AtomicBool::new(false),
             epoch: Instant::now(),
         }
     }
@@ -391,6 +455,7 @@ pub struct AudioEngine {
     pub device: Option<String>,
     pub history: Arc<History>,
     stream: Option<cpal::Stream>,
+    watcher: Option<PresenceWatcher>,
     shared: Arc<CaptureShared>,
     configured: bool,
     manual: Option<(CaptureSink, CaptureSource)>,
@@ -409,6 +474,7 @@ impl AudioEngine {
             device: None,
             history: Arc::new(History::new((PREFERRED_SAMPLE_RATE as f64 * REPLAY_SECONDS) as usize)),
             stream: None,
+            watcher: None,
             shared: Arc::new(CaptureShared::new()),
             configured: false,
             manual: None,
@@ -429,6 +495,8 @@ impl AudioEngine {
         }
         let s = &self.shared;
         let idle = s.now_ms().saturating_sub(s.last_callback_ms.load(Ordering::Relaxed)) as f64 / 1000.0;
+        // Give a freshly opened device extra time to deliver its first buffer.
+        let idle = if s.started.load(Ordering::Relaxed) { idle } else { (idle - 1.0).max(0.0) };
         classify_health(s.failed.load(Ordering::Relaxed), idle, self.overflow_count())
     }
 
@@ -477,6 +545,9 @@ impl AudioEngine {
                     match stream.play() {
                         Ok(()) => {
                             self.stream = Some(stream);
+                            if let Ok(id) = dev.device.id() {
+                                self.watcher = Some(PresenceWatcher::start(id, self.shared.clone()));
+                            }
                             return Ok(source);
                         }
                         Err(e) => last = e.to_string(),
@@ -505,6 +576,7 @@ impl AudioEngine {
     }
 
     pub fn stop(&mut self) {
+        self.watcher = None;
         if let Some(stream) = self.stream.take() {
             let _ = stream.pause();
             drop(stream);
@@ -564,6 +636,7 @@ where
             *config,
             move |data: &[T], info: &cpal::InputCallbackInfo| {
                 sink.shared.touch();
+                sink.shared.started.store(true, Ordering::Relaxed);
                 // Not every backend reports xruns, so also detect gaps in the capture clock.
                 let capture = info.timestamp().capture;
                 if let Some(prev) = expected {

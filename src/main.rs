@@ -13,12 +13,17 @@ impl eframe::App for Window {
             self.theme = Some(self.app.theme);
         }
         let moving = self.app.tick();
+        ui::apply_zoom(&self.app, ctx);
         ui::draw(&mut self.app, ctx);
         if self.theme != Some(self.app.theme) {
             ctx.request_repaint();
         }
         if moving {
-            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            // Slow down while the window is in the background.
+            let ms = if ctx.input(|i| i.focused) { 16 } else { 50 };
+            ctx.request_repaint_after(std::time::Duration::from_millis(ms));
+        } else if self.app.retention_left().is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
     }
 
@@ -42,6 +47,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             themes::install_fonts(&cc.egui_ctx);
+            cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
             Ok(Box::new(Window { app: app::App::new(None, true), theme: None }))
         }),
     )

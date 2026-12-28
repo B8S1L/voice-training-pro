@@ -100,8 +100,8 @@ impl SpectrumRibbon {
             env.push(Pos2::new(x + step / 2.0, bottom - self.peaks[i] * height));
         }
         p.add(Shape::line(env, stroke(1.2, alpha(t.spectrum_b, 0.5))));
-        for hz in [100.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0] {
-            p.text(Pos2::new(x_for(hz), rect.top() + 2.0), Align2::CENTER_TOP, super::khz(hz), mono(9.0), t.faint);
+        for (hz, name) in [(100.0, "100"), (250.0, "250"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (4000.0, "4k")] {
+            p.text(Pos2::new(x_for(hz), rect.top() + 2.0), Align2::CENTER_TOP, name, mono(9.0), t.faint);
         }
         if let (true, Some(freqs)) = (self.show_harmonics, self.harmonics) {
             for hz in freqs {

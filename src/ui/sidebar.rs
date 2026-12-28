@@ -11,8 +11,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let h = ui.available_height();
     // Shrink the flexible parts before resorting to scrolling.
     let tight = h < 640.0;
-    let ring = if tight { 74.0 } else { 100.0 };
-    let hist = if tight { (h - 440.0).clamp(40.0, 90.0) } else { 76.0 };
+    let ring = if h < 540.0 { 64.0 } else if tight { 74.0 } else { 100.0 };
+    let hist = if tight { (h - 450.0).clamp(34.0, 90.0) } else { 76.0 };
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = if tight { 6.0 } else { 8.0 };
         target(app, ui, tight);
@@ -95,7 +95,7 @@ fn session(app: &mut App, ui: &mut Ui, ring: f32, hist: f32, tight: bool) {
         let open = app.drawer == Some(Drawer::History);
         header(ui, app, "Session", |ui| {
             reset = ghost(ui, t, "Reset Session", false).clicked();
-            history = ghost(ui, t, "History", open).on_hover_text("Recent saved sessions").clicked();
+            history = ghost(ui, t, "History", open).on_hover_text("Recent saved sessions and progress (H)").clicked();
         });
         if reset {
             app.reset_session();

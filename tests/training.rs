@@ -37,9 +37,10 @@ fn octave_guard_and_phrases() {
     assert!(g.check(p(300.0, 0.85)).voiced());
     g.enabled = true;
     g.check(p(150.0, 0.9));
-    assert!(!g.check(p(300.0, 0.85)).voiced());
+    assert_eq!(g.check(p(300.0, 0.85)).hz, 150.0);
+    assert_eq!(g.corrected, 1);
     assert!(g.check(p(152.0, 0.9)).voiced());
-    assert!(g.check(p(304.0, 0.99)).voiced());
+    assert_eq!(g.check(p(304.0, 0.99)).hz, 304.0);
 
     let mut tr = PhraseTracker::default();
     let mut t = 0.0;

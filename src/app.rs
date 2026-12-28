@@ -10,7 +10,7 @@ use crate::dsp::{
     format_summary, midi_to_hz, AnalysisFrame, AnalysisWorker, DetectionParams, Intonation, PhraseTracker, SessionStats,
     StatsSnapshot, PITCH_MAX, PITCH_MIN, SPECTROGRAM_CEILINGS,
 };
-use crate::playback::{ReplayPlayer, ToneGenerator, REPLAY_LENGTHS};
+use crate::playback::{ReplayPlayer, ToneGenerator, DEFAULT_RETENTION, REPLAY_LENGTHS, RETENTION_CHOICES};
 use crate::prompts;
 use crate::storage::{self, Settings, SettingsStore};
 use crate::themes::{self, Theme, THEMES};
@@ -42,6 +42,7 @@ pub enum Drawer {
     Settings,
     History,
     Training,
+    Shortcuts,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -105,6 +106,12 @@ pub struct App {
     seen_xruns: u64,
     xrun_until: f64,
     pub health: Option<(String, bool)>,
+
+    pub ignore_bleed: bool,
+    pub retention: f64,
+    stopped_at: Option<Instant>,
+    pub ui_scale: f32,
+    pub progress_metric: usize,
 
     pub tone_volume: f64,
     pub tone_preset: Option<usize>,
@@ -174,6 +181,11 @@ impl App {
             seen_xruns: 0,
             xrun_until: 0.0,
             health: None,
+            ignore_bleed: true,
+            retention: DEFAULT_RETENTION,
+            stopped_at: None,
+            ui_scale: 1.0,
+            progress_metric: 0,
             tone_volume: 20.0,
             tone_preset: None,
             drawer: None,
@@ -305,6 +317,7 @@ impl App {
             w.hop_seconds * 1000.0
         );
         self.worker = Some(w);
+        self.stopped_at = None;
         self.gap_offset = 0.0;
         self.last_frame_t = self.clock;
         self.last_arrival = Instant::now();
@@ -360,6 +373,35 @@ impl App {
         self.pitch.set_now(self.last_frame_t);
         self.spectrogram.render(self.last_frame_t);
         self.status = "Stopped. Captured audio remains in memory for replay.".into();
+        self.stopped_at = Some(Instant::now());
+        if self.retention == 0.0 && !self.replaying {
+            self.engine.clear();
+            self.stopped_at = None;
+            self.status = "Stopped. Captured audio was wiped from memory.".into();
+        }
+    }
+
+    pub fn set_retention(&mut self, seconds: f64) {
+        if RETENTION_CHOICES.iter().any(|c| c.0 == seconds) {
+            self.retention = seconds;
+        }
+    }
+
+    /// Seconds until the stopped recording is wiped, if a timer is running.
+    pub fn retention_left(&self) -> Option<f64> {
+        let at = self.stopped_at?;
+        if self.retention < 0.0 || self.engine.history.available() == 0 {
+            return None;
+        }
+        Some((self.retention - at.elapsed().as_secs_f64()).max(0.0))
+    }
+
+    fn expire_replay(&mut self) {
+        if !self.listening() && !self.replaying && self.retention_left() == Some(0.0) {
+            self.engine.clear();
+            self.stopped_at = None;
+            self.status = "Captured audio was wiped from memory after sitting idle.".into();
+        }
     }
 
     pub fn apply_detection(&self) {
@@ -550,7 +592,12 @@ impl App {
                 return;
             };
             if self.listening() {
-                self.status = "Tone playing. Use headphones so the microphone doesn't pick it up.".into();
+                self.status = if self.ignore_bleed {
+                    "Tone playing. Tone bleed is filtered, but headphones still give the cleanest reading."
+                } else {
+                    "Tone playing. Use headphones so the microphone doesn't pick it up."
+                }
+                .into();
             }
             if let Err(e) = self.tone.play(&dev) {
                 self.fail("Tone error", e);
@@ -626,7 +673,12 @@ impl App {
                 self.show_idle();
             }
             self.quiet_since = None;
+            if !replaying && self.stopped_at.is_some() {
+                self.stopped_at = Some(Instant::now());
+            }
         }
+        let tone = if self.ignore_bleed { self.active_tone().unwrap_or(0.0) } else { 0.0 };
+        self.params.tone_hz.store(tone as f32);
     }
 
     // ------------------------------------------------------------ loop
@@ -742,6 +794,7 @@ impl App {
 
     pub fn step(&mut self, dt: f32) -> bool {
         self.sync_playback();
+        self.expire_replay();
         if let Some(w) = &self.worker {
             if w.failed() {
                 self.stop_listening();
@@ -763,7 +816,7 @@ impl App {
             self.update_stats();
         }
         self.health_clock += dt;
-        if self.health_clock >= 0.25 {
+        if self.health_clock >= 0.1 {
             self.health_clock = 0.0;
             self.check_health();
         }
@@ -805,6 +858,10 @@ impl App {
             glide: (self.glide.enabled, self.glide.start, self.glide.end),
             spectrogram: (self.spectrogram.ceiling, self.spectrogram.erb),
             notes: self.notes.clone(),
+            formant_correction: self.harmonics.corrected,
+            ignore_bleed: self.ignore_bleed,
+            replay_retention: self.retention,
+            ui_scale: self.ui_scale as f64,
         }
     }
 
@@ -842,6 +899,10 @@ impl App {
         self.set_replay_length(s.replay_length);
         self.prompt_size = (s.prompt_size as f32).clamp(11.0, 32.0);
         self.custom_script = s.custom_script;
+        self.harmonics.corrected = s.formant_correction;
+        self.ignore_bleed = s.ignore_bleed;
+        self.set_retention(s.replay_retention);
+        self.ui_scale = (s.ui_scale as f32).clamp(0.75, 1.5);
     }
 
     pub fn request_persistence(&mut self, on: bool) {

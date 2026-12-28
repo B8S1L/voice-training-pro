@@ -2,15 +2,20 @@
 
 use eframe::egui::{Align2, Pos2, Rect, Sense, StrokeKind, Ui, Vec2};
 
-use super::widgets::{ease, mono, sans, stroke, vgradient};
-use crate::dsp::{harmonic_cue, hz_to_note, Harmonics, HARMONIC_COUNT, HARMONIC_FLOOR_DB};
+use super::widgets::{ease, label, mono, sans, stroke, vgradient};
+use crate::dsp::{corrected_cue, harmonic_cue, hz_to_note, Harmonics, HARMONIC_COUNT, HARMONIC_FLOOR_DB};
 use crate::themes::{alpha, mix, Theme};
 
 const TOP_DB: f32 = 12.0;
 pub const CAVEAT: &str = "Uncorrected for formants · compare on the same vowel, e.g. /a/ or /i/";
 const CAVEAT_TIP: &str = "H1–H2 is not corrected for formants, so the vowel you speak also shifts it.\nIt is most accurate when comparing the same vowel, such as /a/ or /i/.";
 
+pub const CORRECTED_CAVEAT: &str = "Formant-corrected estimate · still best compared on the same vowel, e.g. /a/ or /i/";
+const CORRECTED_TIP: &str = "The estimated boost from F1 and F2 is removed from H1–H2.\nFormant estimates are imperfect, so comparing the same vowel is still the most reliable.";
+
 pub struct HarmonicsView {
+    /// Show the formant-corrected H1–H2.
+    pub corrected: bool,
     pub paused: bool,
     pub active: bool,
     pub data: Harmonics,
@@ -18,11 +23,11 @@ pub struct HarmonicsView {
     presence: f32,
 }
 
-const EMPTY: Harmonics = Harmonics { freqs: [0.0; HARMONIC_COUNT], levels_db: [HARMONIC_FLOOR_DB; HARMONIC_COUNT], h1_h2_db: 0.0 };
+const EMPTY: Harmonics = Harmonics { freqs: [0.0; HARMONIC_COUNT], levels_db: [HARMONIC_FLOOR_DB; HARMONIC_COUNT], h1_h2_db: 0.0, corrected_h1_h2_db: 0.0, corrected: false };
 
 impl Default for HarmonicsView {
     fn default() -> Self {
-        Self { paused: false, active: false, data: EMPTY, shown: EMPTY.levels_db, presence: 0.0 }
+        Self { corrected: true, paused: false, active: false, data: EMPTY, shown: EMPTY.levels_db, presence: 0.0 }
     }
 }
 
@@ -78,6 +83,15 @@ impl HarmonicsView {
         (self.active && i < HARMONIC_COUNT && self.data.freqs[i] > 0.0).then(|| (self.data.freqs[i], self.data.levels_db[i]))
     }
 
+    /// The H1–H2 value currently displayed and whether it is formant-corrected.
+    pub fn readout(&self) -> (f32, bool) {
+        if self.corrected && self.data.corrected {
+            (self.data.corrected_h1_h2_db, true)
+        } else {
+            (self.data.h1_h2_db, false)
+        }
+    }
+
     pub fn show(&self, ui: &mut Ui, t: &Theme, rect: Rect) {
         let resp = ui.interact(rect, ui.id().with("harmonics"), Sense::hover());
         let p = ui.painter_at(rect);
@@ -86,21 +100,29 @@ impl HarmonicsView {
         let y_of = |db: f32| plot.bottom() - ((db - HARMONIC_FLOOR_DB) / (TOP_DB - HARMONIC_FLOOR_DB)).clamp(0.0, 1.0) * plot.height();
         let hy = rect.top() + 20.0;
         if self.active {
-            let r = p.text(Pos2::new(plot.left(), hy), Align2::LEFT_CENTER, format!("H1–H2  {:+.1} dB", self.data.h1_h2_db), mono(12.5), t.text);
-            let g = p.layout_no_wrap(harmonic_cue(self.data.h1_h2_db).into(), sans(12.0), t.accent);
+            let (v, fixed) = self.readout();
+            let name = if fixed { "H1*–H2*" } else { "H1–H2" };
+            let r = p.text(Pos2::new(plot.left(), hy), Align2::LEFT_CENTER, format!("{name}  {v:+.1} dB"), mono(12.5), t.text);
+            let cue = if fixed { corrected_cue(v) } else { harmonic_cue(v) };
+            let g = p.layout_no_wrap(cue.into(), sans(12.0), t.accent);
             let pill = Rect::from_min_size(Pos2::new(r.right() + 12.0, hy - 10.0), Vec2::new(g.size().x + 16.0, 20.0));
             p.rect_filled(pill, 10, alpha(t.accent, 0.14));
             p.galley(pill.center() - g.size() / 2.0, g, t.accent);
+            if self.corrected && plot.right() - pill.right() > 250.0 {
+                let note = if fixed { format!("raw {:+.1} dB", self.data.h1_h2_db) } else { "no formant estimate".into() };
+                p.text(Pos2::new(pill.right() + 12.0, hy), Align2::LEFT_CENTER, note, mono(10.5), t.muted);
+            }
         } else {
             p.text(Pos2::new(plot.left(), hy), Align2::LEFT_CENTER, "H1–H2  —", mono(12.5), t.faint);
         }
-        let cav = p.text(Pos2::new(plot.left(), rect.top() + 40.0), Align2::LEFT_CENTER, CAVEAT, sans(10.5), t.muted);
-        ui.interact(cav.expand(2.0), ui.id().with("caveat"), Sense::hover()).on_hover_text(CAVEAT_TIP);
+        let (text, tip) = if self.corrected { (CORRECTED_CAVEAT, CORRECTED_TIP) } else { (CAVEAT, CAVEAT_TIP) };
+        let cav = p.text(Pos2::new(plot.left(), rect.top() + 40.0), Align2::LEFT_CENTER, text, sans(10.5), t.muted);
+        ui.interact(cav.expand(2.0), ui.id().with("caveat"), Sense::hover()).on_hover_text(tip);
 
-        for db in [0.0, -20.0, -40.0, -60.0] {
+        for (db, name) in [(0.0, "0"), (-20.0, "-20"), (-40.0, "-40"), (-60.0, "-60")] {
             let y = y_of(db);
             p.line_segment([Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)], stroke(1.0, alpha(t.muted, if db == 0.0 { 0.3 } else { 0.14 })));
-            p.text(Pos2::new(plot.left() - 6.0, y), Align2::RIGHT_CENTER, format!("{db:.0}"), mono(10.0), t.muted);
+            p.text(Pos2::new(plot.left() - 6.0, y), Align2::RIGHT_CENTER, name, mono(10.0), t.muted);
         }
 
         let slot = plot.width() / HARMONIC_COUNT as f32;
@@ -119,15 +141,15 @@ impl HarmonicsView {
                 let c = mix(t.accent, t.accent2, i as f32 / (HARMONIC_COUNT - 1) as f32);
                 vgradient(&p, bar, alpha(c, 0.95 * self.presence), alpha(c, 0.35 * self.presence));
                 if self.active {
-                    let v = if i == 0 { "0.0".to_string() } else { format!("{:+.1}", self.data.levels_db[i]) };
-                    p.text(Pos2::new(cx, top - 3.0), Align2::CENTER_BOTTOM, v, mono(10.0), t.text);
+                    let v = if i == 0 { label!("0.0") } else { label!("{:+.1}", self.data.levels_db[i]) };
+                    p.text(Pos2::new(cx, top - 3.0), Align2::CENTER_BOTTOM, v.as_str(), mono(10.0), t.text);
                 }
             }
             let lit = self.active && present;
-            let name = if i == 0 { "H1 (f0)".to_string() } else { format!("H{}", i + 1) };
+            let name = ["H1 (f0)", "H2", "H3", "H4", "H5", "H6", "H7", "H8"][i];
             p.text(Pos2::new(cx, plot.bottom() + 5.0), Align2::CENTER_TOP, name, mono(11.0), if lit { t.text } else { t.faint });
-            let f = if lit { format!("{:.0} Hz", self.data.freqs[i]) } else { "—".into() };
-            p.text(Pos2::new(cx, plot.bottom() + 20.0), Align2::CENTER_TOP, f, mono(10.0), if lit { t.muted } else { t.faint });
+            let f = if lit { label!("{:.0} Hz", self.data.freqs[i]) } else { label!("—") };
+            p.text(Pos2::new(cx, plot.bottom() + 20.0), Align2::CENTER_TOP, f.as_str(), mono(10.0), if lit { t.muted } else { t.faint });
         }
 
         if !self.active && self.presence < 0.3 {

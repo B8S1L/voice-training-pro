@@ -34,7 +34,7 @@ fn stats_exact_rollover_reset() {
     assert!(!s.is_exact());
     let snap = s.snapshot(100.0, 200.0);
     assert_eq!(snap.count, 10000);
-    assert!((snap.median - 200.0).abs() < 1.5);
+    assert!((snap.median - 200.0).abs() < 0.1);
     assert!((snap.in_target_pct - 50.0).abs() < 1.0);
     s.reset();
     assert_eq!(s.percentile(50.0), 0.0);
@@ -223,7 +223,7 @@ fn renders_every_view_theme_and_drawer() {
             frame(&mut app, egui::vec2(1440.0, 900.0));
         }
     }
-    for d in [Drawer::Prompts, Drawer::Settings, Drawer::History, Drawer::Training] {
+    for d in [Drawer::Prompts, Drawer::Settings, Drawer::History, Drawer::Training, Drawer::Shortcuts] {
         app.drawer = Some(d);
         frame(&mut app, egui::vec2(1440.0, 900.0));
         frame(&mut app, egui::vec2(760.0, 600.0));

@@ -7,6 +7,7 @@
 - [Pitch and readings](#pitch-and-readings)
 - [Sound output](#sound-output)
 - [Settings and history](#settings-and-history)
+- [Updates](#updates)
 - [Clip Match](#clip-match)
 - [Reporting a bug](#reporting-a-bug)
 
@@ -89,13 +90,30 @@ Pitch is tracked between 50 and 500 Hz. Whispers and breathy sounds have no clea
   export went.
 - Keyboard shortcuts are ignored while a text box has focus. Click elsewhere first.
 
+### Updates
+
+| Message | What to do |
+| --- | --- |
+| Couldn't check for updates | Check your connection. GitHub also limits frequent checks, so try again later. |
+| Updates need the curl program | Install `curl`. |
+| The update couldn't be downloaded | Check your connection and press **Try again**. |
+| The downloaded update was damaged | Try again. Your current version is untouched. |
+| The update couldn't be installed | Close other copies of the app and try again, or use **Open download page**. |
+| The app can't write to the folder it's in | Move the app to a folder you own, or download the new version yourself. |
+| This copy was installed by your system's package manager | Update through that package manager. |
+| This copy was built from source | Pull the latest code and rebuild, or download a release. |
+| There is no ready-made download for this system | Ready-made downloads are for 64-bit x86 Linux and Windows. [Build from source](INSTALL.md#build-from-source) instead. |
+
+If **Settings** has no **Updates** section, you have a version older than 1.5.0. Install the latest
+release [by hand](INSTALL.md#update) once.
+
 ## Clip Match
 
 ### Clips and video
 
 | Problem | What to do |
 | --- | --- |
-| **Install FFmpeg to see video** | [Install FFmpeg](INSTALL.md#optional-extras-for-clip-match) and restart the app. |
+| **Install FFmpeg to see video** | [Install FFmpeg](INSTALL.md#optional-extras) and restart the app. |
 | No playable sound was found | Install FFmpeg, or convert the file to WAV or MP3. |
 | That part of the clip is silent | Choose another part in the editor. |
 | Only a few seconds of a file play | Trim it yourself in the editor. |

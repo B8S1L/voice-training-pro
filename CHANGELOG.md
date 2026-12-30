@@ -3,6 +3,35 @@
 Every release needs its own `## [x.y.z] - YYYY-MM-DD` section. That section becomes the release notes
 on GitHub.
 
+## [1.5.0] - 2026-12-30
+
+Voice Training Pro can now update itself. Install this version by hand once, and later versions can
+be installed from inside the app.
+
+### Added
+
+- **In-app updates.** Open **Settings → Updates** and press **Check for updates**. When a new version
+  is out, you can read what's new and press **Update now**.
+- **Automatic updates.** Turn on **Update automatically** to check at startup and every six hours
+  while the app is open. Updates install in the background. This is off by default, so the app stays
+  offline until you choose otherwise.
+- **Restart when you're ready.** An installed update starts the next time you open the app, or right
+  away with **Restart now**. A notice in the status bar tells you when one is ready.
+- **Checked downloads.** Updates come only from this project's GitHub releases, and each download
+  must match its published SHA-256 checksum before anything is replaced.
+
+### Good to know
+
+- Updating works with the AppImage, the Linux tarball, the Windows installer and the portable
+  Windows copy. Your settings, history and Clip Match packs carry over.
+- Copies installed through a package manager, or run from a source build folder, show that an update
+  is available and link to the download page.
+- The updater replaces the program file. The guides bundled with your download stay as they were.
+- On Linux, updates need the `curl` program, which most distributions include.
+
+Read more in the [user guide](https://github.com/B8S1L/voice-training-pro/blob/v1.5.0/docs/GUIDE.md#updates)
+and the [privacy notes](https://github.com/B8S1L/voice-training-pro/blob/v1.5.0/docs/PRIVACY.md).
+
 ## [1.4.0] - 2026-12-30
 
 This release adds **Clip Match**, a voice imitation game, along with a Windows installer, better

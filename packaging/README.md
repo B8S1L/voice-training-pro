@@ -49,6 +49,10 @@ deletes only files it installed, so add any newly shipped file to the uninstall 
 
 ## Making a release
 
+Every release needs patch notes and documentation for what it adds. Before you start, review the
+changes since the previous release with `git log <previous tag>..HEAD`, and update `README.md` and
+the pages in `docs/` to cover them.
+
 1. Set `version` in `Cargo.toml` and `pkgver` in `packaging/aur/PKGBUILD`.
 2. Run `cargo update -p voice-training-pro` to refresh `Cargo.lock`.
 3. Turn `## [Unreleased]` in `CHANGELOG.md` into `## [x.y.z] - YYYY-MM-DD`. The section needs at
@@ -78,6 +82,13 @@ deletes only files it installed, so add any newly shipped file to the uninstall 
 3. Packages a Linux tarball, an AppImage, a Windows installer and a Windows zip. The tarball, zip and
    installer include the documentation.
 4. Writes `SHA256SUMS` and publishes the GitHub release with the changelog section as its notes.
+
+### In-app updates
+
+The updater in `src/update.rs` depends on the current file names and on `SHA256SUMS`. Keep them
+unchanged, or older copies of the app won't find new releases. The program also has to stay at the
+top of the folder inside the tarball and zip. The release notes are shown in the app under
+**What's new**, without the **Downloads** section the workflow adds.
 
 ### Windows-only hotfix
 

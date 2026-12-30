@@ -18,5 +18,6 @@ pub mod themes;
 pub mod tone_cancel;
 pub mod training;
 pub mod ui;
+pub mod update;
 #[cfg(windows)]
 mod wasapi;

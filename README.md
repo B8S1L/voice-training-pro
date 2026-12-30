@@ -38,6 +38,7 @@ app is written in Rust and was inspired by Voice Tools.
 - **Hear yourself back** by replaying up to the last 30 seconds.
 - **Follow your progress** across saved sessions, with charts, notes and CSV export.
 - **Play Clip Match**, a game where you imitate clips, compete with friends or dub a whole scene.
+- **Stay up to date** from **Settings → Updates**, with one click or automatically.
 
 The app is available in English, Español, Français, Deutsch and Português, with five color themes and
 keyboard shortcuts for the main controls.
@@ -74,7 +75,8 @@ chmod +x VoiceTrainingPro-*.AppImage
 
 If Windows SmartScreen warns about the download, choose **More info → Run anyway**.
 
-See the [installation guide](docs/INSTALL.md) for Arch Linux, building from source, updating and
+Once installed, the app can update itself from **Settings → Updates**. See the
+[installation guide](docs/INSTALL.md) for Arch Linux, building from source, updating and
 uninstalling.
 
 ## Your first session
@@ -95,7 +97,7 @@ Press **?** at any time to see the keyboard shortcuts.
 | [User guide](docs/GUIDE.md) | Every view, control, setting and shortcut |
 | [Clip Match](docs/CLIP-MATCH.md) | Game modes, scoring, dubbing, options and Twitch |
 | [Making packs](docs/PACKS.md) | The pack editor, sharing and the `pack.json` format |
-| [Troubleshooting](docs/TROUBLESHOOTING.md) | Fixes for microphone, playback and game problems |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | Fixes for microphone, playback, update and game problems |
 | [Privacy](docs/PRIVACY.md) | What is stored, where it lives and when the app goes online |
 | [Screenshots](docs/SCREENSHOTS.md) | A tour of the app |
 | [Architecture](docs/ARCHITECTURE.md) | How the audio, analysis and game code work |
@@ -105,8 +107,9 @@ Press **?** at any time to see the keyboard shortcuts.
 ## Privacy
 
 Training audio stays in memory and is never saved. Clip Match saves a recording only when you ask.
-There is no telemetry, and the app goes online only when you connect Twitch chat or download a pack.
-Read the [privacy notes](docs/PRIVACY.md) for details.
+There is no telemetry, and the app goes online only when you check for updates, turn on automatic
+updates, connect Twitch chat or download a pack. Read the [privacy notes](docs/PRIVACY.md) for
+details.
 
 ## Good to know
 

@@ -10,12 +10,12 @@
 | Audio | Any microphone Windows recognizes | PipeWire with `pipewire-pulse`, PulseAudio or ALSA |
 | Graphics | OpenGL driver | OpenGL driver, on Wayland or X11 |
 
-### Optional extras for Clip Match
+### Optional extras
 
 | Program | Needed for | Windows | Linux |
 | --- | --- | --- | --- |
 | [FFmpeg](https://ffmpeg.org/) | Showing video and opening less common formats | `winget install Gyan.FFmpeg` | `sudo apt install ffmpeg` or `sudo pacman -S ffmpeg` |
-| `curl` | Downloading packs | Included | Included on most distributions |
+| `curl` | Updates and downloading packs | Included | Included on most distributions |
 | `xdg-desktop-portal` | File picker | Not needed | Usually included with your desktop |
 
 Restart Voice Training Pro after installing FFmpeg. The `ffmpeg` command has to be on your `PATH`.
@@ -78,7 +78,7 @@ Install `pipewire-pulse` to see all of your PipeWire devices.
 
 Each release includes a `SHA256SUMS` file. On Linux, put it beside your download and run
 `sha256sum -c --ignore-missing SHA256SUMS`. On Windows, compare it with the output of
-`Get-FileHash <file>` in PowerShell.
+`Get-FileHash <file>` in PowerShell. The built-in updater does this check for you.
 
 ## Build from source
 
@@ -113,8 +113,19 @@ The finished program is `target/release/voice-training-pro`, or `voice-training-
 
 ## Update
 
-Run the newer installer over the old one, or replace your AppImage or extracted files. Your settings,
-history and Clip Match packs are kept separately and carry over.
+Open **Settings → Updates** and press **Check for updates**, then **Update now**. Turn on **Update
+automatically** to have the app do this for you. See the [user guide](GUIDE.md#updates).
+
+- The updater replaces the program file where it is, so keep the app in a folder you can write to.
+- An AppImage keeps its old file name after an update. **Settings → Updates** shows the real version.
+- The guides that came with your download aren't refreshed. The newest ones are always on
+  [GitHub](https://github.com/B8S1L/voice-training-pro/tree/main/docs).
+- On Linux the updater needs `curl`.
+
+Versions before 1.5.0 have no updater. To update by hand, run the newer installer over the old one,
+or replace your AppImage or extracted files. Arch users pull the latest PKGBUILD with `git pull` and
+run `makepkg -si` again. Either way, your settings, history and Clip Match packs are kept separately
+and carry over.
 
 ## Uninstall
 

@@ -33,6 +33,13 @@ your real microphone and speakers:
 cargo test live_audio -- --ignored --nocapture
 ```
 
+The updater tests use a pretend server. To download and install the real latest release into a
+temporary folder:
+
+```bash
+cargo test live_update -- --ignored --nocapture
+```
+
 CI runs the checks and tests on Linux and Windows for every pull request.
 
 ## Guidelines
@@ -66,11 +73,15 @@ Translate its label and document it in `docs/PACKS.md`.
 
 ## Documentation
 
-Update the matching page when behavior changes.
+Update the matching page when behavior changes. Every release ships with patch notes and
+documentation for what it adds.
 
 | Change | Update |
 | --- | --- |
+| Major features | `README.md` |
 | Training features and settings | `docs/GUIDE.md` |
+| Installing, updating or requirements | `docs/INSTALL.md` |
+| New error messages | `docs/TROUBLESHOOTING.md` |
 | Game modes and options | `docs/CLIP-MATCH.md` |
 | Packs | `docs/PACKS.md` |
 | Stored files or network use | `docs/PRIVACY.md` |

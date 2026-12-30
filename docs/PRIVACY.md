@@ -2,8 +2,8 @@
 
 [← Home](../README.md) · [User guide](GUIDE.md) · [Clip Match](CLIP-MATCH.md)
 
-Voice Training Pro analyses your voice on your own computer. It has no accounts, ads, analytics or
-automatic update checks, and it never uploads audio.
+Voice Training Pro analyses your voice on your own computer. It has no accounts, ads or analytics,
+and it never uploads audio. Automatic updates are off unless you turn them on.
 
 ## Audio
 
@@ -21,6 +21,7 @@ Out of the box, training saves nothing. Files are written only when you choose t
 | You… | The app saves |
 | --- | --- |
 | Turn on **Remember settings and script** | Settings, custom script, notes and up to 50 session summaries |
+| Turn on **Update automatically** | That one choice |
 | Press **Export CSV** | A file of session numbers, without audio or notes |
 | Create, save or import a Clip Match pack, or use **Dub a video** | The pack and copies of its media |
 | Save a take or keep a dub | A WAV recording |
@@ -33,6 +34,7 @@ target, the target range and your note.
 | Contents | Linux | Windows |
 | --- | --- | --- |
 | Settings and history | `~/.config/voice-training-pro/settings.json` | `%APPDATA%\voice-training-pro\settings.json` |
+| Automatic update choice | `~/.config/voice-training-pro/updates.json` | `%APPDATA%\voice-training-pro\updates.json` |
 | CSV exports | `~/.local/share/voice-training-pro/exports/` | `%LOCALAPPDATA%\voice-training-pro\exports\` |
 | Clip Match | `~/.local/share/voice-training-pro/game/` | `%LOCALAPPDATA%\voice-training-pro\game\` |
 
@@ -52,8 +54,13 @@ Files you save through a file dialog go wherever you put them.
 
 ## When the app goes online
 
-The app connects to the internet only for two Clip Match features that you start yourself.
+The app connects to the internet only for features that you start or turn on yourself.
 
+- **Updates.** When you press **Check for updates**, or while **Update automatically** is on, the
+  app asks `api.github.com` for the latest release. When you press **Update now**, or when an
+  automatic check finds a newer version, it downloads that version from GitHub. GitHub can see your
+  IP address. The request identifies itself only as `voice-training-pro-updater`, and no settings or
+  personal data are sent. Downloads sit in a temporary folder that is removed afterwards.
 - **Twitch chat.** The app joins the channel's public chat as an anonymous reader at
   `irc.chat.twitch.tv`. It sends no login and posts nothing. Twitch can see your IP address. Votes
   and viewer names are held in memory during the game. If you accept a viewer's pack that names no
@@ -66,6 +73,7 @@ The app connects to the internet only for two Clip Match features that you start
 - **One session or all history:** use **Delete** or **Clear History** in **History**.
 - **All settings and history:** turn off **Remember settings and script** and confirm. This also
   deletes saved Clip Match options.
+- **Automatic update choice:** turn off **Update automatically**.
 - **A pack:** use **Delete** in the editor. Dubs kept for that pack remain in the `dubs` folder.
 - **Everything:** close the app and delete the folders listed above. On Windows, the uninstaller can
   do this when you tick **Also delete my settings, history, packs and recordings**.

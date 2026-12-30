@@ -76,7 +76,10 @@ pub fn draw(app: &mut App, ctx: &Context) {
     egui::CentralPanel::default().frame(egui::Frame::new().fill(t.bg)).show(ctx, |ui| {
         let full = ui.max_rect();
         let status = Rect::from_min_max(Pos2::new(full.left() + 14.0, full.bottom() - 22.0), Pos2::new(full.right() - 14.0, full.bottom()));
-        status_bar(app, ui, status);
+        if status_bar(app, ui, status) {
+            app.drawer = Some(Drawer::Settings);
+            app.updater.reveal = true;
+        }
         let area = Rect::from_min_max(full.min + Vec2::new(14.0, 10.0), Pos2::new(full.right() - 14.0, status.top() - 4.0));
         let narrow = area.width() < 960.0;
         let stacked = area.width() < SIDE_BY_SIDE;
@@ -435,7 +438,8 @@ fn legend(ui: &mut Ui, text: &str, c: egui::Color32, dash: bool) {
     ui.painter().galley(Pos2::new(r.left() + 16.0, y - g.size().y / 2.0), g, c);
 }
 
-fn status_bar(app: &App, ui: &mut Ui, r: Rect) {
+/// Returns true when the update notice was clicked.
+fn status_bar(app: &App, ui: &mut Ui, r: Rect) -> bool {
     let t = app.t();
     let p = ui.painter_at(r);
     let mut right = r.right();
@@ -443,8 +447,25 @@ fn status_bar(app: &App, ui: &mut Ui, r: Rect) {
         let b = p.text(Pos2::new(right, r.center().y), Align2::RIGHT_CENTER, h, sans(11.5), if *bad { t.bad } else { t.warn });
         right = b.left() - 12.0;
     }
+    let mut open = false;
+    let notice = match &app.updater.state {
+        crate::update::State::Ready(v) => Some(trf("Version {0} is ready. Restart to finish.", &[v])),
+        crate::update::State::Available(u) => Some(trf("Version {0} is available.", &[&u.version])),
+        _ => None,
+    };
+    if let Some(text) = notice {
+        let b = p.text(Pos2::new(right, r.center().y), Align2::RIGHT_CENTER, &text, sans(11.5), t.accent);
+        let hit = ui.interact(b.expand2(Vec2::new(4.0, 3.0)), ui.id().with("update-notice"), Sense::click());
+        hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &text));
+        if hit.hovered() || hit.has_focus() {
+            p.hline(b.x_range(), b.bottom(), stroke(1.0, t.accent));
+        }
+        open = hit.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+        right = b.left() - 12.0;
+    }
     let clip = p.with_clip_rect(Rect::from_min_max(r.min, Pos2::new(right, r.bottom())));
     clip.text(r.left_center(), Align2::LEFT_CENTER, &app.status, sans(11.5), t.muted);
+    open
 }
 
 fn drawers(app: &mut App, ctx: &Context, body: Rect, play_top: f32) {

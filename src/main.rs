@@ -1,11 +1,18 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use eframe::egui;
-use voice_training_pro::{app, themes, ui};
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+use voice_training_pro::{app, themes, ui, update};
 
 struct Window {
     app: app::App,
     theme: Option<usize>,
+    /// Program to start once this window has closed.
+    relaunch: Rc<RefCell<Option<PathBuf>>>,
 }
 
 impl eframe::App for Window {
@@ -17,6 +24,16 @@ impl eframe::App for Window {
         let moving = self.app.tick();
         ui::apply_zoom(&self.app, ctx);
         ui::draw(&mut self.app, ctx);
+        let u = &mut self.app.updater;
+        if std::mem::take(&mut u.restart) {
+            *self.relaunch.borrow_mut() = Some(u.target.path.clone());
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if u.busy() || u.due() {
+            ctx.request_repaint_after(Duration::from_millis(150));
+        } else if u.scheduled() {
+            ctx.request_repaint_after(Duration::from_secs(600));
+        }
         if self.theme != Some(self.app.theme) {
             ctx.request_repaint();
         }
@@ -67,13 +84,30 @@ fn main() -> eframe::Result {
         persist_window: false,
         ..Default::default()
     };
-    eframe::run_native(
+    let relaunch = Rc::new(RefCell::new(None));
+    let slot = relaunch.clone();
+    let result = eframe::run_native(
         "Voice Training Pro",
         options,
         Box::new(|cc| {
             themes::install_fonts(&cc.egui_ctx);
             cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
-            Ok(Box::new(Window { app: app::App::new(None, true), theme: None }))
+            let mut app = app::App::new(None, true);
+            let target = update::Target::detect();
+            let old = target.clone();
+            // After a restart the previous program may take a moment to exit.
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(3));
+                update::clean_up(&old);
+            });
+            app.updater.start(target);
+            Ok(Box::new(Window { app, theme: None, relaunch: slot }))
         }),
-    )
+    );
+    if let Some(path) = relaunch.borrow_mut().take() {
+        if let Err(e) = update::relaunch(&path) {
+            eprintln!("Could not restart: {e}");
+        }
+    }
+    result
 }

@@ -1,6 +1,6 @@
 //! Application state and the capture, playback and persistence flows.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
@@ -139,6 +139,7 @@ pub struct App {
     pub game_assets: crate::ui::game_stage::Assets,
     /// Whether the game's pictures or video are still moving.
     pub game_moving: bool,
+    pub updater: crate::update::Updater,
     reconnect: Option<Reconnect>,
     /// When the last reconnect succeeded and how many tries it took.
     reconnected: Option<(f64, u32)>,
@@ -230,9 +231,11 @@ impl App {
             game: crate::game::Game::new(crate::packs::library_dir()),
             game_assets: Default::default(),
             game_moving: false,
+            updater: crate::update::Updater::new(Path::new("")),
             reconnect: None,
             reconnected: None,
         };
+        app.updater = crate::update::Updater::new(&app.store.directory);
         if scan_devices {
             app.language = Lang::system();
             app.populate_devices();
@@ -1024,6 +1027,7 @@ impl App {
         i18n::set(self.language);
         self.sync_playback();
         self.expire_replay();
+        self.updater.poll();
         if let Some(w) = &self.worker {
             if w.failed() {
                 self.stop_listening();
@@ -1148,6 +1152,22 @@ impl App {
         self.ui_scale = (s.ui_scale as f32).clamp(0.75, 1.5);
     }
 
+    pub fn set_auto_update(&mut self, on: bool) {
+        if let Err(e) = self.updater.set_auto(on) {
+            self.fail("Could not save settings", e.to_string());
+        }
+    }
+
+    /// Restart into an installed update, asking first when a game would be lost.
+    pub fn restart_to_update(&mut self) {
+        let at_stake = self.game.open && self.game.session.as_ref().is_some_and(|s| s.at_stake());
+        if at_stake && !self.updater.confirm_restart {
+            self.updater.confirm_restart = true;
+        } else {
+            self.updater.restart = true;
+        }
+    }
+
     pub fn request_persistence(&mut self, on: bool) {
         if on {
             let s = self.settings();
@@ -1216,6 +1236,7 @@ impl App {
             return;
         }
         self.shut_down = true;
+        self.updater.stop();
         self.game.persist = self.store.enabled;
         self.game.leave();
         self.record_session();

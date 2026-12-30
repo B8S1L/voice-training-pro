@@ -12,6 +12,7 @@ How Voice Training Pro works inside. Paths refer to the
 - [Playback](#playback)
 - [Interface](#interface)
 - [Storage and translations](#storage-and-translations)
+- [Updates](#updates)
 - [Clip Match](#clip-match)
 - [Platforms](#platforms)
 
@@ -49,6 +50,7 @@ microphone ─▶ capture thread ─▶ lock-free ring ─▶ analysis worker �
 | `src/training.rs` | Target bands, glides, drill steps, progress metrics |
 | `src/prompts.rs` | Passages, drills and phrase splitting |
 | `src/storage.rs` | Opt-in settings and history |
+| `src/update.rs` | Checking GitHub for releases and installing them |
 | `src/i18n.rs`, `src/i18n_table.rs` | Translations |
 | `src/themes.rs` | Color themes |
 | `src/ui/` | Layout, views, panels and shortcuts |
@@ -132,6 +134,24 @@ English text is the lookup key for translations. `i18n::tr` returns the current 
 falls back to English, and `i18n::trf` fills `{0}`, `{1}` placeholders. Shared widgets translate
 their labels. The active language is thread-local and set at the start of each frame. English CSV
 exports keep machine-readable keys.
+
+## Updates
+
+`Updater` checks and installs on a background thread. It reads the latest release from the GitHub
+API with `curl` and accepts only files hosted under this repository's releases. The version in the
+package's file name decides whether it is newer, so Linux files carried over into a Windows hotfix
+are ignored.
+
+The download goes to a private folder beside the program and must match the SHA-256 in
+`SHA256SUMS`, along with the size and digest GitHub reports. Only the program file is extracted and
+replaced. On Linux the new file is renamed over the old one. On Windows the running file is renamed
+to `.old` first and removed on the next start, and installed copies get their version updated in
+the registry.
+
+`Target::detect` works out how the app is installed. Programs in system folders and Cargo build
+folders can check for updates but don't replace themselves. The automatic update choice lives in
+`updates.json`, which exists only while it is on. **Restart now** closes the window, saves as usual
+and then starts the new program.
 
 ## Clip Match
 

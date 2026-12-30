@@ -6,6 +6,7 @@ use super::widgets::*;
 use crate::app::{App, Drawer};
 use crate::playback::RETENTION_CHOICES;
 use crate::dsp::{PITCH_MAX, PITCH_MIN};
+use crate::update::State;
 
 pub fn settings(app: &mut App, ui: &mut Ui) {
     let t = app.t();
@@ -142,7 +143,107 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
         if ui.button(tr("Export Session CSV")).clicked() {
             app.export_csv(None);
         }
+
+        ui.separator();
+        updates(app, ui);
     });
+}
+
+fn updates(app: &mut App, ui: &mut Ui) {
+    let t = app.t();
+    let head = section(ui, t, "Updates");
+    if std::mem::take(&mut app.updater.reveal) {
+        head.scroll_to_me(Some(egui::Align::TOP));
+    }
+    let note = |ui: &mut Ui, text: &str, color| ui.label(RichText::new(text).size(11.5).color(color));
+    muted(ui, t, trf("You have version {0}.", &[&app.updater.current]));
+
+    let mut auto = app.updater.auto;
+    if toggle(ui, t, &mut auto, "Update automatically").changed() {
+        app.set_auto_update(auto);
+    }
+    note(ui, tr("Checks GitHub for new versions and installs them in the background."), t.faint);
+
+    let w = ui.available_width();
+    let blocked = app.updater.target.blocked;
+    let u = &mut app.updater;
+    let (mut check, mut install, mut restart) = (false, false, false);
+    match &u.state {
+        State::Idle | State::UpToDate | State::Failed(_, None) => {
+            match &u.state {
+                State::UpToDate => {
+                    ui.colored_label(t.good, tr("You're up to date."));
+                }
+                State::Failed(e, _) => {
+                    ui.colored_label(t.warn, tr(e));
+                }
+                _ => {}
+            }
+            check = action(ui, t, "Check for updates", false, true, w).clicked();
+        }
+        State::Checking => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                muted(ui, t, "Checking for updates…");
+            });
+        }
+        State::Available(r) | State::Failed(_, Some(r)) => {
+            ui.label(RichText::new(trf("Version {0} is available.", &[&r.version])).color(t.accent).strong());
+            if let State::Failed(e, _) = &u.state {
+                ui.colored_label(t.warn, tr(e));
+            }
+            if !r.notes.is_empty() {
+                egui::CollapsingHeader::new(tr("What's new")).id_salt("update-notes").show(ui, |ui| {
+                    egui::ScrollArea::vertical().id_salt("update-notes-body").max_height(180.0).show(ui, |ui| {
+                        note(ui, &r.notes, t.muted);
+                    });
+                });
+            }
+            let retry = matches!(u.state, State::Failed(..));
+            if let Some(why) = blocked {
+                note(ui, tr(why), t.muted);
+            } else {
+                install = action(ui, t, if retry { "Try again" } else { "Update now" }, false, true, w).clicked();
+            }
+            if (blocked.is_some() || retry) && action(ui, t, "Open download page", false, true, w).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(&r.page));
+            }
+        }
+        State::Installing(r) => {
+            let f = u.fraction();
+            ui.horizontal(|ui| {
+                muted(ui, t, trf("Downloading version {0}…", &[&r.version]));
+                mono_label(ui, format!("{:.0}%", f * 100.0), 11.5, t.muted);
+            });
+            let (bar, _) = ui.allocate_exact_size(egui::vec2(w, 8.0), egui::Sense::hover());
+            ui.painter().rect_filled(bar, 4, t.track());
+            ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(w * f, 8.0)), 4, t.accent);
+            if action(ui, t, "Cancel", false, true, w).clicked() {
+                u.cancel();
+            }
+        }
+        State::Ready(v) => {
+            ui.colored_label(t.good, trf("Version {0} is installed. It starts the next time you open the app.", &[v]));
+            if u.confirm_restart {
+                ui.colored_label(t.warn, tr("Leave and lose this game's progress?"));
+                ui.horizontal(|ui| {
+                    restart = action(ui, t, "Leave", true, true, 110.0).clicked();
+                    if action(ui, t, "Keep playing", false, true, 110.0).clicked() {
+                        u.confirm_restart = false;
+                    }
+                });
+            } else {
+                restart = action(ui, t, "Restart now", false, true, w).clicked();
+            }
+        }
+    }
+    if check {
+        u.check();
+    } else if install {
+        u.install();
+    } else if restart {
+        app.restart_to_update();
+    }
 }
 
 pub fn training(app: &mut App, ui: &mut Ui) {

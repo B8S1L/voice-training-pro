@@ -134,6 +134,7 @@ Section "$(SecApp)"
   !insertmacro MUI_LANGDLL_SAVELANGUAGE
   File "/oname=CHANGELOG.md" "${ROOT}\CHANGELOG.md"
   Delete "$INSTDIR\CLIP-MATCH.md"
+  Delete "$INSTDIR\${BIN}.old"
   SetOutPath "$INSTDIR\docs"
   File "${ROOT}\docs\*.md"
   SetOutPath "$INSTDIR\docs\images"
@@ -170,6 +171,7 @@ Section "un.$(SecApp)"
   SectionIn RO
   !insertmacro RemoveOld
   ; Only files this installer wrote are removed.
+  Delete "$INSTDIR\${BIN}.old"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\CLIP-MATCH.md"

@@ -12,6 +12,7 @@
 - [Training tools](#training-tools)
 - [Stats, history and export](#stats-history-and-export)
 - [Settings](#settings)
+- [Updates](#updates)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Glossary](#glossary)
 
@@ -212,6 +213,29 @@ by default.
   the app closes.
 - **Remember settings and script:** off by default. Turning it off asks first and then deletes your
   saved settings, script and history.
+
+### Updates
+
+This section is at the bottom of **Settings** and shows the version you have.
+
+- **Check for updates** looks on GitHub for a newer version. If there is one, open **What's new** to
+  read about it and press **Update now**. **Cancel** stops the download and keeps your current
+  version.
+- **Update automatically** checks when the app starts and every six hours while it is open, and
+  installs new versions in the background. It is off by default. This choice is remembered even when
+  **Remember settings and script** is off.
+- The new version starts the next time you open the app. Press **Restart now** to switch right away.
+  The app never restarts on its own, and it asks first if a Clip Match game is in progress.
+- A notice in the status bar tells you when an update is available or ready. Click it to open this
+  section.
+
+The updater works with the AppImage, the tarball, the Windows installer and the portable Windows
+copy. Copies installed through a package manager such as `pacman`, or run from a source build
+folder, show that an update exists and link to the download page with **Open download page**.
+
+Each download is checked against the release's `SHA256SUMS` before it is installed. Your settings,
+history and packs are kept. See [Update](INSTALL.md#update) for details and
+[Troubleshooting](TROUBLESHOOTING.md#updates) if something goes wrong.
 
 ## Keyboard shortcuts
 

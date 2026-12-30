@@ -65,3 +65,9 @@ jobs:
 
       - name: Test
         run: cargo test --locked
+
+      - name: Test installer
+        shell: pwsh
+        run: |
+          $setup = ./packaging/windows/build-installer.ps1 -Exe target/debug/voice-training-pro.exe -OutDir "$env:RUNNER_TEMP/dist" | Select-Object -Last 1
+          ./packaging/windows/test-installer.ps1 -Installer $setup

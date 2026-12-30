@@ -65,7 +65,7 @@ where
             },
             Some(OPEN_TIMEOUT),
         )
-        .map_err(|e| format!("Could not open audio output: {e}"))
+        .map_err(|e| output_error(&e))
 }
 
 struct OutputStream {
@@ -89,14 +89,19 @@ fn open_output<R: Renderer>(
             SampleFormat::I16 => build_output::<i16, R>(&dev.device, &config, r, finished.clone()),
             SampleFormat::I32 => build_output::<i32, R>(&dev.device, &config, r, finished.clone()),
             SampleFormat::U16 => build_output::<u16, R>(&dev.device, &config, r, finished.clone()),
-            other => Err(format!("unsupported sample format {other:?}")),
+            _ => Err(crate::audio::AUDIO_FORMAT.into()),
         };
-        match built.and_then(|s| s.play().map(|_| s).map_err(|e| e.to_string())) {
+        match built.and_then(|s| s.play().map(|_| s).map_err(|e| output_error(&e))) {
             Ok(stream) => return Ok((OutputStream { _stream: stream, finished }, rate)),
             Err(e) => last = e,
         }
     }
-    Err(last)
+    Err(if last.is_empty() { crate::audio::AUDIO_DRIVER.into() } else { last })
+}
+
+fn output_error(e: &cpal::Error) -> String {
+    eprintln!("Audio output error: {e}");
+    crate::audio::driver_message(e.kind(), Direction::Output).into()
 }
 
 fn active(s: &Option<OutputStream>) -> bool {
@@ -383,5 +388,139 @@ impl ReplayPlayer {
         self.stream = None;
         self.len = 0;
         self.ctl.pos.store(0, Ordering::Relaxed);
+    }
+}
+
+// ------------------------------------------------------------------ game mixer
+
+pub type Sound = Arc<Zeroizing<Vec<f32>>>;
+
+struct MixVoice {
+    id: u64,
+    channel: u8,
+    audio: Sound,
+    pos: f64,
+    gain: f32,
+    loop_from: Option<usize>,
+}
+
+enum MixCmd {
+    Play(MixVoice),
+    Stop(u8),
+    Gain(u8, f32),
+}
+
+#[derive(Default)]
+struct MixShared {
+    cmds: Vec<MixCmd>,
+    /// Channel, id and position of everything playing.
+    live: Vec<(u8, u64, f64)>,
+}
+
+struct MixSource {
+    shared: Arc<std::sync::Mutex<MixShared>>,
+    voices: Vec<MixVoice>,
+    step: f64,
+}
+
+impl Renderer for MixSource {
+    fn begin_block(&mut self, _frames: usize) {
+        let Ok(mut s) = self.shared.try_lock() else { return };
+        for c in s.cmds.drain(..) {
+            match c {
+                MixCmd::Play(v) => self.voices.push(v),
+                MixCmd::Stop(ch) => self.voices.retain(|v| v.channel != ch),
+                MixCmd::Gain(ch, g) => self.voices.iter_mut().filter(|v| v.channel == ch).for_each(|v| v.gain = g),
+            }
+        }
+        s.live.clear();
+        s.live.extend(self.voices.iter().map(|v| (v.channel, v.id, v.pos)));
+    }
+    fn next_sample(&mut self) -> f32 {
+        let mut out = 0.0;
+        for v in &mut self.voices {
+            if v.pos as usize >= v.audio.len() {
+                match v.loop_from {
+                    Some(l) if l < v.audio.len() => v.pos = l as f64,
+                    _ => continue,
+                }
+            }
+            let i = v.pos as usize;
+            let f = (v.pos - i as f64) as f32;
+            let a = v.audio[i];
+            let b = v.audio.get(i + 1).copied().unwrap_or(a);
+            out += (a + (b - a) * f) * v.gain;
+            v.pos += self.step;
+        }
+        out.clamp(-1.0, 1.0)
+    }
+    fn end_block(&mut self) -> bool {
+        self.voices.retain(|v| v.loop_from.is_some_and(|l| l < v.audio.len()) || (v.pos as usize) < v.audio.len());
+        false
+    }
+}
+
+/// Plays several overlapping sounds, used by the clip game.
+#[derive(Default)]
+pub struct Mixer {
+    shared: Arc<std::sync::Mutex<MixShared>>,
+    stream: Option<OutputStream>,
+    next: u64,
+}
+
+impl Mixer {
+    pub fn is_open(&self) -> bool {
+        active(&self.stream)
+    }
+    pub fn open(&mut self, dev: &AudioDevice) -> AudioResult<()> {
+        if self.is_open() {
+            return Ok(());
+        }
+        self.close();
+        let shared = self.shared.clone();
+        let (s, _) = open_output(dev, 48000, |rate| MixSource {
+            shared: shared.clone(),
+            voices: Vec::with_capacity(32),
+            step: crate::clips::CLIP_RATE as f64 / rate as f64,
+        })?;
+        self.stream = Some(s);
+        Ok(())
+    }
+    fn with<R: Default>(&self, f: impl FnOnce(&mut MixShared) -> R) -> R {
+        self.shared.lock().map(|mut s| f(&mut s)).unwrap_or_default()
+    }
+    pub fn play(&mut self, channel: u8, audio: Sound, gain: f32, loop_from: Option<usize>) {
+        if audio.is_empty() || !self.is_open() {
+            return;
+        }
+        self.next += 1;
+        let id = self.next;
+        self.with(|s| {
+            s.live.push((channel, id, 0.0));
+            s.cmds.push(MixCmd::Play(MixVoice { id, channel, audio, pos: 0.0, gain, loop_from }));
+        });
+    }
+    pub fn stop(&self, channel: u8) {
+        if !self.is_open() {
+            return;
+        }
+        self.with(|s| {
+            s.live.retain(|v| v.0 != channel);
+            s.cmds.push(MixCmd::Stop(channel));
+        });
+    }
+    pub fn set_gain(&self, channel: u8, gain: f32) {
+        if !self.is_open() {
+            return;
+        }
+        self.with(|s| s.cmds.push(MixCmd::Gain(channel, gain)));
+    }
+    /// Seconds played of the newest sound on a channel.
+    pub fn position(&self, channel: u8) -> Option<f64> {
+        self.with(|s| s.live.iter().rev().find(|v| v.0 == channel).map(|v| v.2 / crate::clips::CLIP_RATE as f64))
+    }
+    pub fn close(&mut self) {
+        self.stream = None;
+        self.shared = Arc::default();
     }
 }

@@ -1,5 +1,8 @@
 //! Top-level layout and the main window chrome.
 
+pub mod game;
+pub mod game_stage;
+pub mod motion;
 pub mod harmonics;
 pub mod history_modal;
 pub mod pitch_view;
@@ -15,7 +18,7 @@ pub mod widgets;
 use eframe::egui::{self, Align, Align2, Context, Layout, Pos2, Rect, RichText, Sense, Ui, UiBuilder, Vec2};
 
 use crate::app::{App, Drawer, View};
-use crate::dsp::{coaching_cue, hz_to_note, SPECTROGRAM_CEILINGS};
+use crate::dsp::{coaching_cue, SPECTROGRAM_CEILINGS};
 use crate::themes::{alpha, Theme, THEMES};
 use pitch_view::PitchOverlay;
 use widgets::*;
@@ -39,13 +42,15 @@ fn panel(ui: &Ui, t: &Theme, rect: Rect) {
 }
 
 /// Smallest logical size the layout is designed for.
-const FIT: Vec2 = Vec2::new(1040.0, 700.0);
+const FIT: Vec2 = Vec2::new(900.0, 640.0);
+/// Below this width the side cards move under the graph.
+pub const SIDE_BY_SIDE: f32 = 800.0;
 
 /// Zoom that keeps the layout usable on small or heavily scaled screens.
 pub fn fit_zoom(window: Vec2, preferred: f32) -> f32 {
     let fit = (window.x / FIT.x).min(window.y / FIT.y);
-    // Never shrink below 70% so text stays readable.
-    let z = preferred.min(fit.max(0.7));
+    // Never shrink below 80% so text stays readable.
+    let z = preferred.min(fit.max(0.8));
     (z * 100.0 + 1e-3).floor() / 100.0
 }
 
@@ -74,40 +79,56 @@ pub fn draw(app: &mut App, ctx: &Context) {
         status_bar(app, ui, status);
         let area = Rect::from_min_max(full.min + Vec2::new(14.0, 10.0), Pos2::new(full.right() - 14.0, status.top() - 4.0));
         let narrow = area.width() < 960.0;
+        let stacked = area.width() < SIDE_BY_SIDE;
         let compact = area.height() < 760.0;
         let short = area.height() < 640.0;
 
         let header = Rect::from_min_size(area.min, Vec2::new(area.width(), 40.0));
         region(ui, header, "header", |ui| header_bar(app, ui, narrow));
 
-        let read_h = if short { 100.0 } else if compact { 108.0 } else { 124.0 };
-        let reads = Rect::from_min_size(Pos2::new(area.left(), header.bottom() + 8.0), Vec2::new(area.width(), read_h));
-        panel(ui, t, reads);
-        readouts(app, ui, reads.shrink2(Vec2::new(16.0, if compact { 7.0 } else { 10.0 })));
-
-        let body = Rect::from_min_max(Pos2::new(area.left(), reads.bottom() + 10.0), area.max);
-        let play_top = if narrow {
-            // Keep the graph usable while leaving a hint of the cards below.
-            let main_h = (body.height() - 70.0).clamp(playback::height(body.width()) + 260.0, 620.0);
-            region(ui, body, "narrow-body", |ui| {
-                egui::ScrollArea::vertical().id_salt("narrow-scroll").auto_shrink(false).show(ui, |ui| {
-                    let (main, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), main_h), Sense::hover());
-                    main_column(app, ui, main);
-                    ui.add_space(10.0);
-                    sidebar::show_row(app, ui);
-                });
-            });
-            body.bottom()
+        if app.game.open {
+            let body = Rect::from_min_max(Pos2::new(full.left(), header.bottom() + 6.0), Pos2::new(full.right(), status.top()));
+            app.game_moving = game::show(&mut app.game, &mut app.game_assets, ui, body, t);
+            if app.game_moving {
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            }
+            drawers(app, ctx, body.shrink2(Vec2::new(14.0, 0.0)), body.bottom());
         } else {
-            let side_w = if body.width() < 1100.0 { 270.0 } else if body.width() < 1200.0 { 290.0 } else { 320.0 };
-            let side = Rect::from_min_max(Pos2::new(body.right() - side_w, body.top()), body.max);
-            region(ui, side, "sidebar", |ui| sidebar::show(app, ui));
-            let main = Rect::from_min_max(body.min, Pos2::new(side.left() - 10.0, body.bottom()));
-            main_column(app, ui, main)
-        };
-        drawers(app, ctx, body, play_top);
+            training(app, ctx, ui, area, header, stacked, compact, short);
+        }
     });
     modals(app, ctx);
+}
+
+fn training(app: &mut App, ctx: &Context, ui: &mut Ui, area: Rect, header: Rect, stacked: bool, compact: bool, short: bool) {
+    let t = app.t();
+
+    let read_h = if short { 100.0 } else if compact { 108.0 } else { 124.0 };
+    let reads = Rect::from_min_size(Pos2::new(area.left(), header.bottom() + 8.0), Vec2::new(area.width(), read_h));
+    panel(ui, t, reads);
+    readouts(app, ui, reads.shrink2(Vec2::new(16.0, if compact { 7.0 } else { 10.0 })));
+
+    let body = Rect::from_min_max(Pos2::new(area.left(), reads.bottom() + 10.0), area.max);
+    let play_top = if stacked {
+        // Keep the graph usable while leaving a hint of the cards below.
+        let main_h = (body.height() - 70.0).clamp(playback::height(body.width()) + 260.0, 620.0);
+        region(ui, body, "narrow-body", |ui| {
+            egui::ScrollArea::vertical().id_salt("narrow-scroll").auto_shrink(false).show(ui, |ui| {
+                let (main, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), main_h), Sense::hover());
+                main_column(app, ui, main);
+                ui.add_space(10.0);
+                sidebar::show_row(app, ui);
+            });
+        });
+        body.bottom()
+    } else {
+        let side_w = if body.width() < 960.0 { 250.0 } else if body.width() < 1100.0 { 270.0 } else if body.width() < 1200.0 { 290.0 } else { 320.0 };
+        let side = Rect::from_min_max(Pos2::new(body.right() - side_w, body.top()), body.max);
+        region(ui, side, "sidebar", |ui| sidebar::show(app, ui));
+        let main = Rect::from_min_max(body.min, Pos2::new(side.left() - 10.0, body.bottom()));
+        main_column(app, ui, main)
+    };
+    drawers(app, ctx, body, play_top);
 }
 
 /// Graph above the playback bar. Returns the top of the playback bar.
@@ -128,27 +149,29 @@ fn header_bar(app: &mut App, ui: &mut Ui, narrow: bool) {
     ui.horizontal_centered(|ui| {
         brand_mark(ui, t);
         let width = ui.available_width();
-        if !narrow && width > 1100.0 {
+        if !narrow && width > 1220.0 {
             let (r, _) = ui.allocate_exact_size(Vec2::new(150.0, 36.0), Sense::hover());
             ui.painter().text(r.left_top() + Vec2::new(0.0, 1.0), Align2::LEFT_TOP, "Voice Training Pro", sans(16.0), t.text);
             ui.painter().text(r.left_bottom() - Vec2::new(0.0, 1.0), Align2::LEFT_BOTTOM, tr("VOCAL BIOFEEDBACK"), sans(10.0), t.muted);
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let on = app.listening();
-            let (fill, fg) = if on { (alpha(t.bad, 0.2), t.bad) } else { (t.accent, t.on_accent) };
-            let label = if on { "Stop Listening" } else { "Start Listening" };
+            let playing = app.game.open;
+            let on = app.listening() || app.reconnecting();
+            let (fill, fg) = if playing { (t.control, t.text) } else if on { (alpha(t.bad, 0.2), t.bad) } else { (t.accent, t.on_accent) };
+            let label = if playing { "Back to training" } else if on { "Stop Listening" } else { "Start Listening" };
             let b = egui::Button::new(RichText::new(tr(label)).color(fg).strong())
                 .fill(fill)
-                .stroke(stroke(1.0, if on { t.bad } else { t.accent }))
+                .stroke(stroke(1.0, if playing { t.line(3.0) } else if on { t.bad } else { t.accent }))
                 .corner_radius(16)
                 .min_size(Vec2::new(if narrow { 120.0 } else { 140.0 }, 32.0));
-            let r = ui.add(b).on_hover_text(tr("Start or stop listening (Space)"));
+            let r = ui.add(b).on_hover_text(tr(if playing { "Open or close Clip Match (M)" } else { "Start or stop listening (Space)" }));
+            motion::feedback(ui, t, &r, 16);
             if on {
                 let k = 0.5 + 0.5 * (app.time() * 2.6).sin();
                 ui.painter().rect_stroke(r.rect.expand(2.0 + 2.0 * k), 18, stroke(2.0, alpha(t.bad, 0.25 * k)), egui::StrokeKind::Outside);
             }
             if r.clicked() {
-                app.toggle_listening();
+                if playing { app.request_game_toggle() } else { app.toggle_listening() }
             }
             if width > 760.0 && pill(ui, t, "?", app.drawer == Some(Drawer::Shortcuts)).on_hover_text(tr("Keyboard shortcuts (?)")).clicked() {
                 app.toggle_drawer(Drawer::Shortcuts);
@@ -156,8 +179,13 @@ fn header_bar(app: &mut App, ui: &mut Ui, narrow: bool) {
             if pill(ui, t, "Settings", app.drawer == Some(Drawer::Settings)).on_hover_text(tr("Open detection and output settings (S)")).clicked() {
                 app.toggle_drawer(Drawer::Settings);
             }
-            if pill(ui, t, "Prompts", app.drawer == Some(Drawer::Prompts)).on_hover_text(tr("Open practice prompts (O)")).clicked() {
-                app.toggle_drawer(Drawer::Prompts);
+            if !playing {
+                if pill(ui, t, "Prompts", app.drawer == Some(Drawer::Prompts)).on_hover_text(tr("Open practice prompts (O)")).clicked() {
+                    app.toggle_drawer(Drawer::Prompts);
+                }
+                if pill(ui, t, "Clip Match", false).on_hover_text(tr("Open or close Clip Match (M)")).clicked() {
+                    app.toggle_game();
+                }
             }
             if ui.button("↻").on_hover_text(tr("Rescan audio devices")).clicked() {
                 app.refresh_devices();
@@ -166,7 +194,7 @@ fn header_bar(app: &mut App, ui: &mut Ui, narrow: bool) {
             let show_theme = room > 260.0;
             let w = if show_theme { (room * 0.58).clamp(60.0, 240.0) } else { room.clamp(60.0, 240.0) };
             let theme_w = (room - w).clamp(60.0, 170.0);
-            let current = app.input.and_then(|i| app.inputs.devices.get(i)).map_or(tr("No input devices found").to_string(), |d| d.label.clone());
+            let current = app.input.and_then(|i| app.inputs.devices.get(i)).map_or(tr("No input devices found"), |d| d.label.as_str());
             let mut pick = None;
             ui.allocate_ui_with_layout(Vec2::new(w, 28.0), Layout::left_to_right(Align::Center), |ui| {
                 ui.set_max_width(w);
@@ -236,13 +264,13 @@ fn readouts(app: &mut App, ui: &mut Ui, r: Rect) {
             Some(s) => {
                 let cue = coaching_cue(s.display_pitch, band.0, band.1);
                 let color = if cue == "In band" { t.good } else { t.bad };
-                (format!("{:.1}", s.display_pitch), color, cue)
+                (label!("{:.1}", s.display_pitch), color, cue)
             }
-            None => ("—".into(), t.faint, ""),
+            None => (label!("—"), t.faint, ""),
         };
         ui.horizontal(|ui| {
             let px = if r.height() < 100.0 { 32.0 } else { 38.0 };
-            ui.label(RichText::new(text).font(mono(px)).color(color));
+            ui.label(RichText::new(text.as_str()).font(mono(px)).color(color));
             mono_label(ui, "Hz", 12.0, t.muted);
         });
         let cc = if cue == "In band" { t.good } else if cue.starts_with("Slightly") { t.warn } else { t.bad };
@@ -255,9 +283,9 @@ fn readouts(app: &mut App, ui: &mut Ui, r: Rect) {
         section(ui, t, "Note");
         ui.horizontal(|ui| match shown {
             Some(s) => {
-                let (n, c) = hz_to_note(s.display_pitch);
-                mono_label(ui, n, 26.0, t.text);
-                mono_label(ui, format!("{c:+.0}¢"), 13.0, t.muted);
+                let (n, o, c) = crate::dsp::note_parts(s.display_pitch).unwrap_or(("—", 0, 0.0));
+                mono_label(ui, label!("{n}{o}").as_str(), 26.0, t.text);
+                mono_label(ui, label!("{c:+.0}¢").as_str(), 13.0, t.muted);
             }
             None => {
                 mono_label(ui, "—", 26.0, t.faint);
@@ -278,30 +306,44 @@ fn readouts(app: &mut App, ui: &mut Ui, r: Rect) {
         };
         status_pill(ui, text, c, pulse);
         let conf = match live {
-            Some(f) if !f.gated => format!("CONF {:.2}", f.confidence),
-            _ => "CONF —".into(),
+            Some(f) if !f.gated => label!("CONF {:.2}", f.confidence),
+            _ => label!("CONF —"),
         };
-        mono_label(ui, conf, 11.0, t.muted);
+        mono_label(ui, conf.as_str(), 11.0, t.muted);
     });
     region(ui, Rect::from_min_max(c_level.min + Vec2::new(14.0, 0.0), c_level.max), "r-level", |ui| {
         section(ui, t, "Input level");
         let db = match app.latest.filter(|_| !app.replaying) {
-            Some(f) => format!("{:.1} dBFS", f.dbfs.max(-99.9)),
-            None => "— dBFS".into(),
+            Some(f) => label!("{:.1} dBFS", f.dbfs.max(-99.9)),
+            None => label!("— dBFS"),
         };
-        mono_label(ui, db, 18.0, t.text);
+        mono_label(ui, db.as_str(), 18.0, t.text);
         app.meter.show(ui, t, app.detection.gate);
     });
 }
 
 fn graph_card(app: &mut App, ui: &mut Ui, r: Rect) {
     let t = app.t();
-    let head = Rect::from_min_size(r.min, Vec2::new(r.width(), 30.0));
+    // On a narrow graph the view controls get a row of their own.
+    let split = r.width() < 640.0;
+    let mut head = Rect::from_min_size(r.min, Vec2::new(r.width(), 30.0));
+    let cur = View::ALL.iter().position(|v| *v == app.view).unwrap_or(0);
+    if split {
+        region(ui, head, "g-tabs", |ui| {
+            ui.horizontal_centered(|ui| {
+                if let Some(i) = segmented(ui, t, &View::NAMES, cur) {
+                    app.set_view(View::ALL[i]);
+                }
+            });
+        });
+        head = head.translate(Vec2::new(0.0, 34.0));
+    }
     region(ui, head, "g-head", |ui| {
         ui.horizontal_centered(|ui| {
-            let cur = View::ALL.iter().position(|v| *v == app.view).unwrap_or(0);
-            if let Some(i) = segmented(ui, t, &View::NAMES, cur) {
-                app.set_view(View::ALL[i]);
+            if !split {
+                if let Some(i) = segmented(ui, t, &View::NAMES, cur) {
+                    app.set_view(View::ALL[i]);
+                }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let label = if app.paused { "Resume" } else { "Pause" };
@@ -406,7 +448,9 @@ fn status_bar(app: &App, ui: &mut Ui, r: Rect) {
 }
 
 fn drawers(app: &mut App, ctx: &Context, body: Rect, play_top: f32) {
+    let (age, _) = motion::since(ctx, egui::Id::new("drawer-age"), app.drawer.map_or(0, |d| d as i64 + 1));
     let Some(d) = app.drawer else { return };
+    let seq = motion::Seq { t: age, calm: app.game.opts.reduce_motion };
     let t = app.t();
     let (title, rect) = match d {
         Drawer::Prompts => {
@@ -425,14 +469,23 @@ fn drawers(app: &mut App, ctx: &Context, body: Rect, play_top: f32) {
             (title, Rect::from_min_max(Pos2::new(body.right() - w, body.top()), body.max))
         }
     };
-    egui::Area::new(egui::Id::new("drawer")).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
+    let from = if d == Drawer::Prompts { Vec2::new(0.0, 24.0) } else { Vec2::new(32.0, 0.0) };
+    let off = from * (1.0 - seq.travel(0.0, motion::DRAWER, motion::drawer));
+    if age < motion::DRAWER {
+        ctx.request_repaint();
+    }
+    let rect = rect.translate(off);
+    egui::Area::new(egui::Id::new("drawer")).order(egui::Order::Foreground).fixed_pos(rect.min).fade_in(false).constrain(false).show(ctx, |ui| {
+        ui.multiply_opacity(seq.fade(0.0, motion::POP));
         ui.painter().rect(rect, 12, t.bg_alt, stroke(1.0, t.line(2.5)), egui::StrokeKind::Inside);
         ui.allocate_rect(rect, Sense::click());
         region(ui, rect.shrink(14.0), "drawer-body", |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(tr(title)).size(15.0).strong());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ghost(ui, t, "×", false).on_hover_text(tr("Close")).clicked() {
+                    let close = ghost(ui, t, "×", false).on_hover_text(tr("Close"));
+                    close.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("Close")));
+                    if close.clicked() {
                         app.drawer = None;
                     }
                     if d == Drawer::Prompts {

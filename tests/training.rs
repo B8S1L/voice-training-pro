@@ -125,13 +125,12 @@ fn controls() {
 }
 
 #[test]
-fn bounded_session_memory() {
-    assert_eq!(EXACT_STATS_LIMIT as f64 * HOP_SECONDS, 300.0);
+fn long_sessions_stay_exact() {
     let mut s = SessionStats::default();
-    for i in 0..=EXACT_STATS_LIMIT {
+    for i in 0..=60000 {
         s.add(120.0 + (i % 100) as f64, None);
     }
-    assert!(!s.is_exact());
+    assert!(s.is_exact());
     assert_eq!(s.bins().iter().sum::<u64>(), s.count());
 }
 

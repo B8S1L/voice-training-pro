@@ -25,13 +25,13 @@ fn stats_exact_rollover_reset() {
     assert_eq!((snap.minimum, snap.maximum), (100.0, 250.0));
     assert!((snap.median - 175.0).abs() < 1e-6 && (snap.in_target_pct - 50.0).abs() < 1e-6);
 
-    let mut s = SessionStats::new(1000);
+    let mut s = SessionStats::new();
     for _ in 0..2 {
         for i in 0..5000 {
             s.add(100.0 + 200.0 * i as f64 / 4999.0, None);
         }
     }
-    assert!(!s.is_exact());
+    assert!(s.is_exact());
     let snap = s.snapshot(100.0, 200.0);
     assert_eq!(snap.count, 10000);
     assert!((snap.median - 200.0).abs() < 0.1);

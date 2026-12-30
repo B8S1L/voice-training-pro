@@ -116,6 +116,16 @@ pub fn install_fonts(ctx: &egui::Context) {
             }
         }
     }
+    let fallback = fonts.families[&egui::FontFamily::Proportional].clone();
+    for (name, data) in [
+        ("show", &include_bytes!("../assets/fonts/Shrikhand-Regular.ttf")[..]),
+        ("body", &include_bytes!("../assets/fonts/AtkinsonHyperlegible-Regular.ttf")[..]),
+        ("bold", &include_bytes!("../assets/fonts/AtkinsonHyperlegible-Bold.ttf")[..]),
+    ] {
+        fonts.font_data.insert(name.into(), egui::FontData::from_static(data).into());
+        let list = std::iter::once(name.to_string()).chain(fallback.iter().cloned()).collect();
+        fonts.families.insert(egui::FontFamily::Name(name.into()), list);
+    }
     ctx.set_fonts(fonts);
 }
 

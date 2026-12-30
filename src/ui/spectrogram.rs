@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{Align2, Color32, ColorImage, Context, Pos2, Rect, Sense, Shape, TextureHandle, TextureOptions, Ui, Vec2};
+use eframe::egui::{Align2, Color32, ColorImage, Context, Pos2, Rect, Sense, TextureHandle, TextureOptions, Ui, Vec2};
 
-use super::widgets::{dashed, mono, readout_box, stroke};
+use super::widgets::{dashed, mono, readout_box, stroke, stroke_into, Recycled};
 use crate::dsp::{erb_to_hz, hz_to_erb, hz_to_note, spectrum_remap, SpectroColumn, SpectrogramBuffer, SPECTRUM_BINS, SPECTRUM_HI, SPECTRUM_LO};
 use crate::themes::{alpha, mix, Theme};
 
@@ -25,6 +25,18 @@ pub struct SpectrogramView {
     now: f64,
     has_image: bool,
     dirty: bool,
+    run: Vec<Pos2>,
+    mesh: Recycled,
+}
+
+fn fraction(hz: f64, ceiling: f64, erb: bool) -> f64 {
+    let hz = hz.clamp(SPECTRUM_LO, ceiling);
+    if erb {
+        let (lo, hi) = (hz_to_erb(SPECTRUM_LO), hz_to_erb(ceiling));
+        (hz_to_erb(hz) - lo) / (hi - lo)
+    } else {
+        (hz / SPECTRUM_LO).ln() / (ceiling / SPECTRUM_LO).ln()
+    }
 }
 
 fn build_lut(t: &Theme) -> [Color32; 256] {
@@ -57,6 +69,8 @@ impl Default for SpectrogramView {
             now: 0.0,
             has_image: false,
             dirty: true,
+            run: Vec::with_capacity(n / 2 + 1),
+            mesh: Recycled::default(),
         }
     }
 }
@@ -154,13 +168,7 @@ impl SpectrogramView {
     }
 
     pub fn fraction(&self, hz: f64) -> f64 {
-        let hz = hz.clamp(SPECTRUM_LO, self.ceiling);
-        if self.erb {
-            let (lo, hi) = (hz_to_erb(SPECTRUM_LO), hz_to_erb(self.ceiling));
-            (hz_to_erb(hz) - lo) / (hi - lo)
-        } else {
-            (hz / SPECTRUM_LO).ln() / (self.ceiling / SPECTRUM_LO).ln()
-        }
+        fraction(hz, self.ceiling, self.erb)
     }
 
     pub fn hz_at(&self, frac: f64) -> f64 {
@@ -201,7 +209,8 @@ impl SpectrogramView {
                 p.image(tex.id(), plot, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
             }
         }
-        let y_for = |hz: f64| plot.bottom() - self.fraction(hz) as f32 * plot.height();
+        let (ceiling, erb) = (self.ceiling, self.erb);
+        let y_for = |hz: f64| plot.bottom() - fraction(hz, ceiling, erb) as f32 * plot.height();
         let mut last = plot.bottom() + 20.0;
         for hz in [100.0, 250.0, 500.0, 1000.0, 1500.0, 2000.0, 3000.0, 4000.0, 5000.0] {
             if hz >= self.ceiling {
@@ -225,13 +234,13 @@ impl SpectrogramView {
             let n = self.cols.len();
             let step = plot.width() / n as f32;
             let markers = [(0, "F1", t.text), (1, "F2", t.bad), (2, "Centroid", t.tone)];
+            let mut run = std::mem::take(&mut self.run);
+            let mut recycled = std::mem::take(&mut self.mesh);
+            let mesh = recycled.begin();
             for (k, _, c) in markers {
-                let mut run: Vec<Pos2> = Vec::with_capacity(n / 2 + 1);
-                let flush = |run: &mut Vec<Pos2>| {
-                    if run.len() > 1 {
-                        p.add(Shape::line(run.clone(), stroke(3.5, alpha(t.inset, 0.7))));
-                        p.add(Shape::line(run.clone(), stroke(1.6, c)));
-                    }
+                let mut flush = |run: &mut Vec<Pos2>| {
+                    stroke_into(mesh, run.len(), |i| run[i], stroke(3.5, alpha(t.inset, 0.7)));
+                    stroke_into(mesh, run.len(), |i| run[i], stroke(1.6, c));
                     run.clear();
                 };
                 for i in (0..n).step_by(2) {
@@ -244,6 +253,8 @@ impl SpectrogramView {
                 }
                 flush(&mut run);
             }
+            recycled.paint(&p);
+            (self.run, self.mesh) = (run, recycled);
             let mut x = plot.left() + 8.0;
             let w = 60.0 + crate::i18n::tr("Centroid").chars().count() as f32 * 6.0;
             p.rect_filled(Rect::from_min_size(Pos2::new(x - 4.0, plot.top() + 2.0), Vec2::new(w, 15.0)), 3, alpha(t.inset, 0.85));

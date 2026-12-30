@@ -65,6 +65,7 @@ jobs:
           name="voice-training-pro-$version-x86_64-linux"
           mkdir -p "$name"
           cp target/release/voice-training-pro README.md LICENSE packaging/voice-training-pro.desktop packaging/voice-training-pro.svg "$name/"
+          cp docs/CLIP-MATCH.md "$name/"; cp assets/fonts/OFL.txt "$name/FONT-LICENSES.txt"
           tar -czf "dist/$name.tar.gz" "$name"
           packaging/appimage/build-appimage.sh target/release/voice-training-pro dist
 
@@ -88,13 +89,34 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
+      - name: Sign executable
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: ./packaging/windows/sign.ps1 -Path target/release/voice-training-pro.exe
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $setup = ./packaging/windows/build-installer.ps1 | Select-Object -Last 1
+          ./packaging/windows/test-installer.ps1 -Installer $setup
+
+      - name: Sign installer
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: ./packaging/windows/sign.ps1 -Path (Get-ChildItem dist/*.exe).FullName
+
       - name: Package
         shell: pwsh
         run: |
           $version = $env:GITHUB_REF_NAME.Substring(1)
           $name = "voice-training-pro-$version-x86_64-windows"
           New-Item -ItemType Directory -Force -Path dist, $name | Out-Null
-          Copy-Item target/release/voice-training-pro.exe, README.md, LICENSE -Destination $name
+          Copy-Item target/release/voice-training-pro.exe, README.md, LICENSE, docs/CLIP-MATCH.md -Destination $name
+          Copy-Item assets/fonts/OFL.txt -Destination "$name/FONT-LICENSES.txt"
           Compress-Archive -Path $name -DestinationPath "dist/$name.zip"
 
       - uses: actions/upload-artifact@v4
@@ -128,9 +150,9 @@ jobs:
             previous="$(gh release view --json tagName --jq .tagName)"
             gh release download "$previous" --dir dist --pattern '*.tar.gz' --pattern '*.AppImage'
           fi
-          printf '\n## Downloads\n\n- **Linux AppImage:** `chmod +x VoiceTrainingPro-*.AppImage && ./VoiceTrainingPro-*.AppImage`\n- **Linux tarball:** extract it and run `./voice-training-pro`.\n- **Windows:** extract the zip and run `voice-training-pro.exe`.\n' >> "$notes"
+          printf '\n## Downloads\n\n- **Linux AppImage:** `chmod +x VoiceTrainingPro-*.AppImage && ./VoiceTrainingPro-*.AppImage`\n- **Linux tarball:** extract it and run `./voice-training-pro`.\n- **Windows installer:** run `voice-training-pro-*-windows-setup.exe`.\n- **Windows portable:** extract the zip and run `voice-training-pro.exe`.\n' >> "$notes"
           if [ "$WINDOWS_ONLY" = "true" ]; then
             printf '\nThe Linux packages are the unchanged builds from the previous full release.\n' >> "$notes"
           fi
-          (cd dist && sha256sum -- *.tar.gz *.AppImage *.zip > SHA256SUMS)
+          (cd dist && sha256sum -- *.tar.gz *.AppImage *.zip *.exe > SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" dist/* --title "$title" --notes-file "$notes"

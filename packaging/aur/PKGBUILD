@@ -5,10 +5,10 @@ pkgrel=1
 pkgdesc="Local-first real-time voice training and biofeedback"
 arch=('x86_64' 'aarch64')
 url="https://github.com/B8S1L/voice-training-pro"
-license=('MIT')
+license=('MIT' 'OFL-1.1')
 depends=('glibc' 'gcc-libs' 'alsa-lib' 'libxkbcommon' 'wayland' 'libx11' 'libxcursor' 'libxrandr' 'libxi' 'libglvnd')
 makedepends=('cargo' 'pkgconf')
-optdepends=('pipewire-pulse: PipeWire device support' 'pulseaudio: PulseAudio device support')
+optdepends=('pipewire-pulse: PipeWire device support' 'pulseaudio: PulseAudio device support' 'xdg-desktop-portal: file picker in Clip Match' 'ffmpeg: video in Clip Match' 'curl: pack downloads in Clip Match')
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
@@ -39,5 +39,6 @@ package() {
   install -Dm644 "packaging/$pkgname.desktop" "$pkgdir/usr/share/applications/$pkgname.desktop"
   install -Dm644 "packaging/$pkgname.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/$pkgname.svg"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 assets/fonts/OFL.txt "$pkgdir/usr/share/licenses/$pkgname/FONT-LICENSES.txt"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
 }

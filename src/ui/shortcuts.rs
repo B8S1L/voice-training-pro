@@ -5,7 +5,17 @@ use eframe::egui::{self, Context, Event, Key, Modifiers, RichText, Ui};
 use super::widgets::*;
 use crate::app::{App, Drawer, View};
 
-pub const SHORTCUTS: [(&str, &str); 12] = [
+pub const GAME_SHORTCUTS: [(&str, &str); 7] = [
+    ("Space", "Record, stop or continue"),
+    ("L", "Listen to the clip"),
+    ("R", "Replay your take"),
+    ("N", "Next clip"),
+    ("S", "Open settings"),
+    ("M", "Open or close Clip Match"),
+    ("? or F1", "Show these shortcuts"),
+];
+
+pub const SHORTCUTS: [(&str, &str); 13] = [
     ("Space", "Start or stop listening"),
     ("P", "Pause or resume the display"),
     ("R", "Replay or stop the replay"),
@@ -16,6 +26,7 @@ pub const SHORTCUTS: [(&str, &str); 12] = [
     ("H", "Open session history"),
     ("G", "Open training"),
     ("C", "Toggle formant correction"),
+    ("M", "Open or close Clip Match"),
     ("? or F1", "Show these shortcuts"),
     ("Esc", "Close the open panel"),
 ];
@@ -53,6 +64,14 @@ pub fn handle(app: &mut App, ctx: &Context) {
         app.toggle_drawer(Drawer::Shortcuts);
     }
     for key in keys.into_iter().flatten() {
+        if key == Key::M {
+            app.request_game_toggle();
+            continue;
+        }
+        if app.game.open && !matches!(key, Key::S | Key::F1) {
+            super::game::key(&mut app.game, key);
+            continue;
+        }
         match key {
             Key::Space => app.toggle_listening(),
             Key::P => app.set_paused(!app.paused),
@@ -76,7 +95,8 @@ pub fn show(app: &App, ui: &mut Ui) {
     let t = app.t();
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         egui::Grid::new("shortcuts").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
-            for (key, what) in SHORTCUTS {
+            let list: &[(&str, &str)] = if app.game.open { &GAME_SHORTCUTS } else { &SHORTCUTS };
+            for &(key, what) in list {
                 mono_label(ui, tr(key), 12.0, t.accent);
                 ui.label(RichText::new(tr(what)).size(12.5).color(t.text));
                 ui.end_row();

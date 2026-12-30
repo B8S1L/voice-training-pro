@@ -1,8 +1,8 @@
 //! Scrolling pitch trace with target bands and a gradient fill.
 
-use eframe::egui::{epaint::Mesh, Align2, Color32, Pos2, Rect, Sense, Shape, Ui, Vec2};
+use eframe::egui::{Align2, Color32, Pos2, Rect, Sense, Ui, Vec2};
 
-use super::widgets::{dashed, ease, label, mono, readout_box, sans, stroke, time_tick};
+use super::widgets::{dashed, ease, label, mono, readout_box, sans, stroke, stroke_into, time_tick, Recycled};
 use crate::i18n::tr;
 use crate::dsp::{hz_to_note, AnalysisFrame, PITCH_MAX, PITCH_MIN};
 use crate::themes::{alpha, Theme};
@@ -77,6 +77,7 @@ pub struct PitchView {
     phase: f32,
     head: Option<Sample>,
     points: Vec<(Pos2, f64)>,
+    mesh: Recycled,
 }
 
 pub struct PitchOverlay<'a> {
@@ -97,6 +98,7 @@ impl Default for PitchView {
             phase: 0.0,
             head: None,
             points: Vec::with_capacity(CAPACITY),
+            mesh: Recycled::default(),
         }
     }
 }
@@ -260,9 +262,7 @@ impl PitchView {
         let inside = |hz: f64| hz >= lo && hz <= hi;
         let strength = if t.light { 0.16 } else { 0.22 };
         let bottom = y_of(PITCH_MIN);
-        let mut mesh = Mesh::default();
-        mesh.vertices.reserve_exact(self.points.len() * 3);
-        mesh.indices.reserve_exact(self.points.len() * 12);
+        let mesh = self.mesh.begin();
         let mut i = 0;
         let pts = &self.points;
         while i < pts.len() {
@@ -299,7 +299,6 @@ impl PitchView {
                 }
             }
         }
-        clip.add(mesh);
 
         // Trace segments grouped by in/out of band.
         let mut i = 0;
@@ -314,16 +313,18 @@ impl PitchView {
             while i + 1 < pts.len() && pts[i + 1].1 > 0.0 && inside(pts[i].1) == state {
                 i += 1;
             }
-            let line: Vec<Pos2> = pts[s0..=i].iter().map(|q| q.0).collect();
+            let run = &pts[s0..=i];
+            let mut line = |s| stroke_into(mesh, run.len(), |k| run[k].0, s);
             let c = if state { t.good } else { t.bad };
             if state {
-                clip.add(Shape::line(line.clone(), stroke(12.0, alpha(c, 0.08 * t.glow))));
-                clip.add(Shape::line(line.clone(), stroke(6.5, alpha(c, 0.2 * t.glow))));
+                line(stroke(12.0, alpha(c, 0.08 * t.glow)));
+                line(stroke(6.5, alpha(c, 0.2 * t.glow)));
             } else {
-                clip.add(Shape::line(line.clone(), stroke(6.0, alpha(c, 0.1 * t.glow))));
+                line(stroke(6.0, alpha(c, 0.1 * t.glow)));
             }
-            clip.add(Shape::line(line, stroke(if state { 2.6 } else { 2.4 }, c)));
+            line(stroke(if state { 2.6 } else { 2.4 }, c));
         }
+        self.mesh.paint(&clip);
 
         if let (Some(h), true) = (self.head, self.presence > 0.01) {
             let c = if inside(h.hz as f64) { t.good } else { t.bad };

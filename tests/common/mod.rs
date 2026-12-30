@@ -44,3 +44,34 @@ pub fn temp_dir(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&d);
     d
 }
+
+/// Vowel built from a tilted glottal source through cascaded two-pole formants.
+/// `h1_boost` is the extra source level of H1 in dB; `tilt` is dB per octave.
+pub fn vowel(f0: f64, formants: &[(f64, f64)], tilt: f64, h1_boost: f64, n: usize, sr: u32) -> Vec<f32> {
+    let fs = 11025.0;
+    let mut amps = Vec::new();
+    let mut k = 1;
+    while f0 * (k as f64) < 5000.0 {
+        let f = f0 * k as f64;
+        let mut db = tilt * (k as f64).log2() + if k == 1 { h1_boost } else { 0.0 };
+        for &(fi, bw) in formants {
+            db += voice_training_pro::dsp::formant_gain_db(f, fi, bw, fs);
+        }
+        amps.push((f, 10f64.powf(db / 20.0), (k as f64 * 2.4) % (2.0 * PI)));
+        k += 1;
+    }
+    let x: Vec<f64> = (0..n).map(|i| amps.iter().map(|&(f, a, p)| a * (2.0 * PI * f * i as f64 / sr as f64 + p).sin()).sum()).collect();
+    let peak = x.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    x.iter().map(|v| (0.3 * v / peak) as f32).collect()
+}
+
+pub const VOWELS: [(f64, f64, f64); 8] = [
+    (730.0, 1090.0, 2440.0),
+    (270.0, 2290.0, 3010.0),
+    (300.0, 870.0, 2240.0),
+    (530.0, 1840.0, 2480.0),
+    (660.0, 1720.0, 2410.0),
+    (570.0, 840.0, 2410.0),
+    (440.0, 1020.0, 2240.0),
+    (390.0, 1990.0, 2550.0),
+];

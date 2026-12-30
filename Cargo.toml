@@ -20,10 +20,15 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 csv = "1.4"
 zeroize = "1.8"
+symphonia = { version = "0.5", features = ["aac", "isomp4", "mkv", "alac", "mp3"] }
+rfd = "0.15"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
     "Win32_System_Com",
@@ -39,3 +44,6 @@ strip = true
 
 [profile.dev.package."*"]
 opt-level = 2
+
+[build-dependencies]
+winresource = "0.1"

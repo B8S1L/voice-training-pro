@@ -15,9 +15,40 @@ pub const PREFERRED_SAMPLE_RATE: u32 = 44100;
 pub const REPLAY_SECONDS: f64 = 30.0;
 pub const STALL_SECONDS: f64 = 1.0;
 /// How often the watcher checks that the active microphone still exists.
-pub const PRESENCE_SECONDS: f64 = 0.4;
+pub const PRESENCE_SECONDS: f64 = 0.25;
+/// Follow-up check after a device first goes missing.
+pub const PRESENCE_RECHECK_SECONDS: f64 = 0.1;
 /// Windows microphones, especially Bluetooth ones, can take longer to start.
 pub const WINDOWS_STALL_SECONDS: f64 = 4.0;
+/// How long a Windows stream that is already running may stall.
+pub const WINDOWS_RUNNING_STALL_SECONDS: f64 = 2.0;
+
+pub const AUDIO_BUSY: &str = "Another app is using this audio device. Close that app and try again.";
+pub const AUDIO_DENIED: &str = "The system denied access to this audio device. Check your privacy settings.";
+pub const AUDIO_GONE: &str = "This audio device is no longer available. Reconnect it and press Refresh.";
+pub const AUDIO_NO_SERVICE: &str = "The system's audio service is not responding. Restart it and try again.";
+pub const AUDIO_FORMAT: &str = "This audio device has no format the app can use. Try another device.";
+pub const AUDIO_EXHAUSTED: &str = "The system ran out of audio resources. Close other audio apps and try again.";
+pub const AUDIO_DRIVER: &str = "The audio driver reported a problem. Reconnect the device or try another one.";
+pub const AUDIO_ERRORS: [&str; 7] = [AUDIO_BUSY, AUDIO_DENIED, AUDIO_GONE, AUDIO_NO_SERVICE, AUDIO_FORMAT, AUDIO_EXHAUSTED, AUDIO_DRIVER];
+
+/// Translatable explanation for a driver error.
+pub fn driver_message(kind: cpal::ErrorKind, dir: Direction) -> &'static str {
+    use cpal::ErrorKind as K;
+    let windows_mic = cfg!(windows) && dir == Direction::Input;
+    match kind {
+        K::DeviceBusy if windows_mic => crate::capture::MIC_BUSY,
+        K::DeviceBusy => AUDIO_BUSY,
+        K::PermissionDenied if windows_mic => crate::capture::MIC_BLOCKED,
+        K::PermissionDenied => AUDIO_DENIED,
+        K::DeviceNotAvailable | K::StreamInvalidated | K::DeviceChanged if dir == Direction::Input => crate::capture::MIC_GONE,
+        K::DeviceNotAvailable | K::StreamInvalidated | K::DeviceChanged => AUDIO_GONE,
+        K::HostUnavailable => AUDIO_NO_SERVICE,
+        K::UnsupportedConfig | K::UnsupportedOperation | K::InvalidInput => AUDIO_FORMAT,
+        K::ResourceExhausted => AUDIO_EXHAUSTED,
+        _ => AUDIO_DRIVER,
+    }
+}
 pub(crate) const OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 pub type AudioResult<T> = Result<T, String>;
@@ -50,6 +81,8 @@ pub enum Direction {
 pub struct AudioDevice {
     pub name: String,
     pub label: String,
+    /// The driver's own description of an ALSA device, kept so the label can change language.
+    alsa: Option<String>,
     pub(crate) device: cpal::Device,
 }
 
@@ -143,16 +176,25 @@ impl PresenceWatcher {
         let flag = stop.clone();
         let _ = std::thread::Builder::new().name("device-watch".into()).spawn(move || {
             let Ok(host) = cpal::host_from_id(id.host()) else { return };
+            // The kernel drops an ALSA card's entry the moment it is unplugged.
+            let entry = if id.host().name() == "ALSA" { crate::alsa_names::proc_entry(id.id()).filter(|p| p.exists()) } else { None };
             // Only trust the watcher once it has seen the device at least once.
-            let mut seen = false;
+            let mut seen = entry.is_some();
             let mut misses = 0;
             while !flag.load(Ordering::Relaxed) {
-                std::thread::sleep(std::time::Duration::from_secs_f64(PRESENCE_SECONDS));
+                let wait = if misses > 0 { PRESENCE_RECHECK_SECONDS } else { PRESENCE_SECONDS };
+                std::thread::sleep(std::time::Duration::from_secs_f64(wait));
                 if flag.load(Ordering::Relaxed) {
                     break;
                 }
-                let Ok(mut devices) = host.devices() else { continue };
-                if devices.any(|d| d.id().is_ok_and(|d| d == id)) {
+                let present = match &entry {
+                    Some(p) => p.exists(),
+                    None => match host.devices() {
+                        Ok(mut devices) => devices.any(|d| d.id().is_ok_and(|d| d == id)),
+                        Err(_) => continue,
+                    },
+                };
+                if present {
                     seen = true;
                     misses = 0;
                 } else if seen {
@@ -180,9 +222,18 @@ impl AudioDevice {
     fn new(name: String, api: &str, device: cpal::Device) -> Self {
         let shown = device.description().map(|d| d.name().to_string()).unwrap_or_else(|_| name.clone());
         let shown = shown.lines().next().unwrap_or(&name).to_string();
-        let shown = if api == "ALSA" { alsa_label(&name, &shown) } else { shown };
         let label = format!("{shown} ({api})");
-        Self { name, label, device }
+        let mut d = Self { name, label, alsa: (api == "ALSA").then_some(shown), device };
+        d.relabel();
+        d
+    }
+
+    /// Rebuild the label in the current language.
+    pub fn relabel(&mut self) {
+        if let Some(shown) = &self.alsa {
+            let shown = crate::alsa_names::lookup(&self.name).unwrap_or_else(|| crate::i18n::tr(&alsa_label(&self.name, shown)).to_string());
+            self.label = format!("{shown} (ALSA)");
+        }
     }
 
     /// PulseAudio's default buffering is far too long for live feedback.
@@ -269,7 +320,7 @@ pub(crate) fn stream_candidates(dev: &AudioDevice, dir: Direction, preferred: u3
         }
     }
     if out.is_empty() {
-        return Err(format!("No supported audio format for '{}'.", dev.label));
+        return Err(AUDIO_FORMAT.into());
     }
     Ok(out)
 }
@@ -407,6 +458,13 @@ impl CaptureShared {
             e.get_or_insert(why);
         }
         self.failed.store(true, Ordering::Relaxed);
+    }
+    /// Keep the driver's own wording beside the stream format for troubleshooting.
+    pub(crate) fn note_driver_error(&self, text: &str) {
+        if let Ok(mut d) = self.details.lock() {
+            let base = d.split(" | ").next().unwrap_or("").to_string();
+            *d = if base.is_empty() { text.to_string() } else { format!("{base} | {text}") };
+        }
     }
     pub(crate) fn set_details(&self, text: String) {
         if let Ok(mut d) = self.details.lock() {
@@ -600,10 +658,7 @@ impl AudioEngine {
         }
         let s = &self.shared;
         let idle = s.now_ms().saturating_sub(s.last_callback_ms.load(Ordering::Relaxed)) as f64 / 1000.0;
-        // Give a freshly opened device extra time to deliver its first buffer.
-        let grace = if cfg!(windows) { WINDOWS_STALL_SECONDS - STALL_SECONDS } else { 0.0 };
-        let grace = if s.started.load(Ordering::Relaxed) { grace } else { grace + 1.0 + grace / 1.5 };
-        let idle = (idle - grace).max(0.0);
+        let idle = (idle - (stall_limit(cfg!(windows), s.started.load(Ordering::Relaxed)) - STALL_SECONDS)).max(0.0);
         classify_health(s.failed.load(Ordering::Relaxed), idle, self.overflow_count())
     }
 
@@ -673,7 +728,11 @@ impl AudioEngine {
         };
         #[cfg(not(windows))]
         let native_error = String::new();
-        self.start_cpal(dev).map_err(|e| if native_error.is_empty() { e } else { format!("{e} ({native_error})") })
+        self.start_cpal(dev).inspect_err(|_| {
+            if !native_error.is_empty() {
+                self.shared.note_driver_error(&native_error);
+            }
+        })
     }
 
     fn start_cpal(&mut self, dev: &AudioDevice) -> AudioResult<CaptureSource> {
@@ -692,7 +751,7 @@ impl AudioEngine {
                 SampleFormat::F64 => build_input::<f64>(&dev.device, &config, sink),
                 SampleFormat::U8 => build_input::<u8>(&dev.device, &config, sink),
                 SampleFormat::I8 => build_input::<i8>(&dev.device, &config, sink),
-                other => Err(format!("unsupported sample format {other:?}")),
+                _ => Err(AUDIO_FORMAT.into()),
             };
             match built {
                 Ok(stream) => {
@@ -711,13 +770,16 @@ impl AudioEngine {
                             }
                             return Ok(source);
                         }
-                        Err(e) => last = e.to_string(),
+                        Err(e) => {
+                            self.shared.note_driver_error(&e.to_string());
+                            last = driver_message(e.kind(), Direction::Input).into();
+                        }
                     }
                 }
                 Err(e) => last = e,
             }
         }
-        Err(format!("Could not open the microphone: {last}"))
+        Err(if last.is_empty() { AUDIO_DRIVER.into() } else { last })
     }
 
     /// Feed samples through the same SPSC path without a device.
@@ -773,6 +835,16 @@ impl Drop for AudioEngine {
     }
 }
 
+/// Seconds without audio before a stream counts as lost. A freshly opened device gets extra time.
+pub fn stall_limit(windows: bool, started: bool) -> f64 {
+    match (windows, started) {
+        (false, true) => STALL_SECONDS,
+        (false, false) => STALL_SECONDS + 1.0,
+        (true, true) => WINDOWS_RUNNING_STALL_SECONDS,
+        (true, false) => WINDOWS_STALL_SECONDS + 3.0,
+    }
+}
+
 pub fn classify_health(failed: bool, idle_seconds: f64, overflows: u64) -> Health {
     if failed || idle_seconds > STALL_SECONDS {
         Health::Disconnected
@@ -789,6 +861,7 @@ where
     f32: FromSample<T>,
 {
     let errors = sink.shared.clone();
+    let shared = sink.shared.clone();
     let rate = config.sample_rate as f64;
     let mut expected: Option<cpal::StreamInstant> = None;
     device
@@ -814,9 +887,15 @@ where
                     errors.overflow.fetch_add(1, Ordering::Relaxed);
                 }
                 cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied => {}
-                _ => errors.fail(err.to_string()),
+                kind => {
+                    errors.note_driver_error(&err.to_string());
+                    errors.fail(driver_message(kind, Direction::Input).into());
+                }
             },
             Some(OPEN_TIMEOUT),
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| {
+            shared.note_driver_error(&e.to_string());
+            driver_message(e.kind(), Direction::Input).to_string()
+        })
 }

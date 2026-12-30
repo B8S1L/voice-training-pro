@@ -3,6 +3,36 @@
 Every release needs its own `## [x.y.z] - YYYY-MM-DD` section. That section becomes the release notes
 on GitHub.
 
+## [Unreleased]
+
+### Added
+
+- **Clip Match**, a side game where you imitate your own voice and movie clips and get scored on
+  pitch, timing and sound. Open it from the header or with **M**.
+- **Game Show** for one to four local players, **Practice**, and a **Dub** mode that records a
+  voiceover for a scene line by line or in one freestyle take.
+- **Customizable packs** for voices, contestants, judges, hosts, studios, menus and soundboards, with a
+  built-in editor, zip sharing and downloads from a link.
+- **Optional Twitch chat** that can vote on takes, choose clips, trigger sounds and offer packs for
+  your approval.
+- **Smoother interface.** Drawers slide in, buttons react to hover and presses, and Clip Match animates
+  votes, scores and wins. A **Reduce motion** option keeps things calm.
+- **Windows installer** with Start menu and desktop shortcuts, an uninstaller and five languages.
+- **Automatic reconnect.** Listening resumes when an unplugged microphone comes back.
+
+### Changed
+
+- Formant correction models more of the vocal tract and allows for uncertainty in F1.
+- Session stats stay exact however long a session runs.
+- The octave-jump guard uses the spectrum to accept or reject clear jumps immediately.
+- Unplugged and stalled microphones are noticed sooner.
+- Tone bleed filtering now removes the tone while you speak.
+- Small windows keep the side cards beside the graph and shrink the interface less.
+- The graphs reuse their drawing buffers between frames.
+- The copied summary, CSV export and audio driver errors follow the chosen language.
+- ALSA devices show friendlier names.
+- Windows builds carry an icon and version details, and releases can be code-signed.
+
 ## [1.3.1] - 2026-12-30
 
 <!-- windows-only -->

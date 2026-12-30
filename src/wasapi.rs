@@ -384,7 +384,7 @@ fn run(id: &str, raw: bool, shared: &Arc<CaptureShared>, stop: &AtomicBool, tx: 
     while !stop.load(Ordering::Relaxed) {
         std::thread::park_timeout(POLL);
 
-        if checked.elapsed() >= Duration::from_millis(500) {
+        if checked.elapsed() >= Duration::from_millis(200) {
             checked = Instant::now();
             if !active(&device) {
                 shared.fail(crate::capture::MIC_GONE.into());
@@ -423,14 +423,17 @@ fn run(id: &str, raw: bool, shared: &Arc<CaptureShared>, stop: &AtomicBool, tx: 
             Err(e) => {
                 recoveries += 1;
                 if recoveries > MAX_RECOVERIES || !active(&device) {
-                    shared.fail(windows_error_hint(e.code).map_or(e.text, str::to_string));
+                    shared.note_driver_error(&e.text);
+                    shared.fail(windows_error_hint(e.code).unwrap_or(crate::audio::AUDIO_DRIVER).to_string());
                     return;
                 }
+                shared.touch();
                 std::thread::sleep(Duration::from_millis(150));
                 match open_first(&device, modes, Some(rate)) {
                     Ok(s) => next = Some(s),
                     Err(e) => {
-                        shared.fail(windows_error_hint(e.code).map_or(e.text, str::to_string));
+                        shared.note_driver_error(&e.text);
+                        shared.fail(windows_error_hint(e.code).unwrap_or(crate::audio::AUDIO_DRIVER).to_string());
                         return;
                     }
                 }

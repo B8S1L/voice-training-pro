@@ -107,6 +107,57 @@ fn mesh(vertices: usize, indices: usize) -> Mesh {
     m
 }
 
+/// A mesh whose buffers are reused from frame to frame.
+#[derive(Default)]
+pub struct Recycled(std::sync::Arc<Mesh>);
+
+impl Recycled {
+    pub fn begin(&mut self) -> &mut Mesh {
+        let m = std::sync::Arc::make_mut(&mut self.0);
+        m.clear();
+        m
+    }
+    pub fn paint(&self, p: &Painter) {
+        if !self.0.is_empty() {
+            p.add(Shape::Mesh(self.0.clone()));
+        }
+    }
+}
+
+/// Append an anti-aliased polyline to a mesh.
+pub fn stroke_into(m: &mut Mesh, n: usize, at: impl Fn(usize) -> Pos2, s: Stroke) {
+    if n < 2 || s.color.a() == 0 {
+        return;
+    }
+    let feather = 1.0;
+    let (core, edge) = ((s.width - feather).max(0.0) / 2.0, (s.width + feather).max(feather) / 2.0);
+    let color = if s.width < feather { s.color.gamma_multiply(s.width) } else { s.color };
+    let base = m.vertices.len() as u32;
+    let normal = |a: Pos2, b: Pos2| (b - a).normalized().rot90();
+    for i in 0..n {
+        let p = at(i);
+        let before = if i > 0 { normal(at(i - 1), p) } else { Vec2::ZERO };
+        let after = if i + 1 < n { normal(p, at(i + 1)) } else { Vec2::ZERO };
+        let mut d = (before + after).normalized();
+        if d == Vec2::ZERO {
+            d = if after == Vec2::ZERO { before } else { after };
+        }
+        let side = if after == Vec2::ZERO { before } else { after };
+        let d = d / d.dot(side).max(0.6);
+        m.colored_vertex(p - d * edge, Color32::TRANSPARENT);
+        m.colored_vertex(p - d * core, color);
+        m.colored_vertex(p + d * core, color);
+        m.colored_vertex(p + d * edge, Color32::TRANSPARENT);
+        if i > 0 {
+            let c = base + i as u32 * 4;
+            for k in 0..3 {
+                m.add_triangle(c - 4 + k, c - 3 + k, c + k);
+                m.add_triangle(c - 3 + k, c + k, c + 1 + k);
+            }
+        }
+    }
+}
+
 pub fn section(ui: &mut Ui, t: &Theme, text: &str) -> Response {
     ui.label(RichText::new(Label::uppercase(tr(text)).as_str()).font(sans(10.5)).color(t.muted).strong())
 }
@@ -127,7 +178,9 @@ pub fn ghost(ui: &mut Ui, t: &Theme, text: &str, on: bool) -> Response {
 
 pub fn pill(ui: &mut Ui, t: &Theme, text: &str, on: bool) -> Response {
     let (fill, fg, line) = if on { (alpha(t.accent, 0.18), t.accent, alpha(t.accent, 0.7)) } else { (t.control, t.text, t.line(1.5)) };
-    ui.add(egui::Button::new(RichText::new(tr(text)).color(fg).size(12.0)).fill(fill).stroke(stroke(1.0, line)).corner_radius(12))
+    let r = ui.add(egui::Button::new(RichText::new(tr(text)).color(fg).size(12.0)).fill(fill).stroke(stroke(1.0, line)).corner_radius(12));
+    super::motion::feedback(ui, t, &r, 12);
+    r
 }
 
 pub fn action(ui: &mut Ui, t: &Theme, text: &str, danger: bool, enabled: bool, width: f32) -> Response {
@@ -156,7 +209,9 @@ pub fn segmented(ui: &mut Ui, t: &Theme, options: &[&str], current: usize) -> Op
                         .fill(if on { alpha(t.accent, 0.16) } else { Color32::TRANSPARENT })
                         .stroke(if on { stroke(1.0, alpha(t.accent, 0.6)) } else { Stroke::NONE })
                         .corner_radius(6);
-                    if ui.add(b).clicked() && !on {
+                    let r = ui.add(b);
+                    super::motion::feedback(ui, t, &r, 6);
+                    if r.clicked() && !on {
                         picked = Some(i);
                     }
                 }
@@ -173,13 +228,15 @@ pub fn toggle(ui: &mut Ui, t: &Theme, value: &mut bool, text: &str) -> Response 
         *value = !*value;
         resp.mark_changed();
     }
-    let on = ui.ctx().animate_bool(resp.id, *value);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *value, tr(text)));
+    let on = ui.ctx().animate_bool_with_time_and_easing(resp.id, *value, super::motion::PRESS, super::motion::enter);
     let track = Rect::from_min_size(Pos2::new(rect.left(), rect.center().y - 8.0), Vec2::new(30.0, 16.0));
     let p = ui.painter();
     p.rect_filled(track, 8, mix(t.control_hover, t.accent, on));
     let x = egui::lerp(track.left() + 8.0..=track.right() - 8.0, on);
     p.circle_filled(Pos2::new(x, track.center().y), 6.0, if *value { Color32::WHITE } else { t.muted });
     p.galley(Pos2::new(rect.left() + 38.0, rect.center().y - galley.size().y / 2.0), galley, t.text);
+    super::motion::focus_ring(ui, t, &resp, track, 8);
     resp
 }
 

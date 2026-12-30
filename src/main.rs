@@ -24,6 +24,8 @@ impl eframe::App for Window {
             // Slow down while the window is in the background.
             let ms = if ctx.input(|i| i.focused) { 16 } else { 50 };
             ctx.request_repaint_after(std::time::Duration::from_millis(ms));
+        } else if self.app.reconnecting() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
         } else if self.app.retention_left().is_some() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }

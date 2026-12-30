@@ -58,11 +58,11 @@ fn tone_bleed_is_ignored_but_voice_is_kept() {
 
 #[test]
 fn long_sessions_keep_fine_precision() {
-    let mut s = SessionStats::new(100);
+    let mut s = SessionStats::new();
     for _ in 0..1000 {
         s.add(173.37, None);
     }
-    assert!(!s.is_exact());
+    assert!(s.is_exact());
     assert!((s.snapshot(170.0, 180.0).median - 173.37).abs() < 0.05);
 }
 
@@ -189,7 +189,7 @@ fn progress_chart_tracks_sessions() {
 fn interface_fits_small_windows() {
     assert_eq!(ui::fit_zoom(egui::vec2(1440.0, 900.0), 1.0), 1.0);
     let z = ui::fit_zoom(egui::vec2(960.0, 600.0), 1.0);
-    assert!(z < 1.0 && z >= 0.7);
-    assert_eq!(ui::fit_zoom(egui::vec2(400.0, 300.0), 1.0), 0.7);
+    assert!(z < 1.0 && z >= 0.8);
+    assert_eq!(ui::fit_zoom(egui::vec2(400.0, 300.0), 1.0), 0.8);
     assert_eq!(ui::fit_zoom(egui::vec2(1920.0, 1080.0), 1.25), 1.25);
 }

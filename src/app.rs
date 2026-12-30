@@ -134,7 +134,27 @@ pub struct App {
     started: Instant,
     last_tick: Instant,
     shut_down: bool,
+
+    pub game: crate::game::Game,
+    pub game_assets: crate::ui::game_stage::Assets,
+    /// Whether the game's pictures or video are still moving.
+    pub game_moving: bool,
+    reconnect: Option<Reconnect>,
+    /// When the last reconnect succeeded and how many tries it took.
+    reconnected: Option<(f64, u32)>,
 }
+
+/// Waiting for a lost microphone to come back.
+struct Reconnect {
+    device: String,
+    since: f64,
+    next: f64,
+    tries: u32,
+    scan: Option<std::sync::mpsc::Receiver<(DeviceList, DeviceList)>>,
+}
+
+/// How long to wait for a lost microphone.
+pub const RECONNECT_SECONDS: f64 = 120.0;
 
 impl App {
     pub fn new(config_dir: Option<PathBuf>, scan_devices: bool) -> Self {
@@ -207,6 +227,11 @@ impl App {
             started: Instant::now(),
             last_tick: Instant::now(),
             shut_down: false,
+            game: crate::game::Game::new(crate::packs::library_dir()),
+            game_assets: Default::default(),
+            game_moving: false,
+            reconnect: None,
+            reconnected: None,
         };
         if scan_devices {
             app.language = Lang::system();
@@ -218,6 +243,7 @@ impl App {
             }
         }
         i18n::set(app.language);
+        app.relabel_devices();
         app.status = tr(&app.status).to_string();
         app.load_drill();
         app.update_stats();
@@ -228,6 +254,7 @@ impl App {
     pub fn set_language(&mut self, lang: Lang) {
         self.language = lang;
         i18n::set(lang);
+        self.relabel_devices();
         self.load_drill();
         self.run_check();
         self.status = trf("Language set to {0}.", &[&lang.name()]);
@@ -254,6 +281,10 @@ impl App {
 
     // ------------------------------------------------------------ devices
 
+    fn relabel_devices(&mut self) {
+        self.inputs.devices.iter_mut().chain(&mut self.outputs.devices).for_each(audio::AudioDevice::relabel);
+    }
+
     fn populate_devices(&mut self) {
         fn refill(list: &mut DeviceList, sel: &mut Option<usize>, fresh: DeviceList) {
             let prev = sel.and_then(|i| list.devices.get(i)).map(|d| d.name.clone());
@@ -271,7 +302,12 @@ impl App {
         self.tone.close();
         self.replay.close();
         self.sync_playback();
+        self.game.mixer.close();
         self.populate_devices();
+        if self.game.open {
+            self.game.set_output(self.output.and_then(|i| self.outputs.devices.get(i)).cloned());
+            self.game.reopen_output();
+        }
         if was {
             self.start_listening();
         }
@@ -282,6 +318,7 @@ impl App {
             return;
         }
         self.input = Some(i);
+        self.cancel_reconnect();
         if self.engine.is_running() {
             self.stop_listening();
             self.start_listening();
@@ -311,6 +348,9 @@ impl App {
     pub fn toggle_listening(&mut self) {
         if self.listening() {
             self.stop_listening();
+        } else if self.reconnect.is_some() {
+            self.cancel_reconnect();
+            self.status = tr("Stopped. Captured audio remains in memory for replay.").into();
         } else {
             self.start_listening();
         }
@@ -327,7 +367,141 @@ impl App {
         }
     }
 
+    pub fn reconnecting(&self) -> bool {
+        self.reconnect.is_some()
+    }
+
+    /// Keep looking for a lost microphone for a while.
+    pub fn await_device(&mut self, device: String) {
+        let now = self.secs();
+        // A device that drops out again right away keeps using up its tries.
+        let tries = self.reconnected.take().filter(|(at, _)| now - at < 20.0).map_or(0, |(_, t)| t);
+        self.reconnect = Some(Reconnect { device, since: now, next: now + 1.0, tries, scan: None });
+        self.health = Some((tr("● Microphone disconnected").into(), true));
+        self.status = tr("The microphone stopped responding. Listening resumes when it comes back.").into();
+    }
+
+    fn cancel_reconnect(&mut self) {
+        if self.reconnect.take().is_some() {
+            self.health = None;
+        }
+    }
+
+    fn try_reconnect(&mut self) {
+        let now = self.secs();
+        let Some(r) = &mut self.reconnect else { return };
+        if now - r.since > RECONNECT_SECONDS || r.tries >= 5 {
+            self.reconnect = None;
+            self.status = tr("The microphone stopped responding. Reconnect it and press Refresh.").into();
+            return;
+        }
+        let Some(rx) = &r.scan else {
+            if now >= r.next {
+                let (tx, rx) = std::sync::mpsc::channel();
+                r.scan = Some(rx);
+                let lang = self.language;
+                let _ = std::thread::Builder::new().name("rescan".into()).spawn(move || {
+                    i18n::set(lang);
+                    let _ = tx.send(audio::scan_devices());
+                });
+            }
+            return;
+        };
+        let (inputs, outputs) = match rx.try_recv() {
+            Ok(l) => l,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => Default::default(),
+        };
+        r.scan = None;
+        r.next = now + 1.5;
+        let Some(i) = inputs.devices.iter().position(|d| d.name == r.device) else { return };
+        if self.replaying {
+            return;
+        }
+        r.tries += 1;
+        r.next = now + 3.0;
+        let dev = inputs.devices[i].clone();
+        let Ok(src) = self.engine.start(&dev) else { return };
+        self.reconnected = Some((now, r.tries));
+        self.reconnect = None;
+        self.inputs = inputs;
+        self.input = Some(i);
+        if !self.tone.is_playing() {
+            let prev = self.output.and_then(|i| self.outputs.devices.get(i)).map(|d| d.name.clone());
+            self.output = prev.and_then(|n| outputs.devices.iter().position(|d| d.name == n)).or(outputs.default);
+            self.outputs = outputs;
+        }
+        self.begin_analysis(Some(src));
+        self.status = tr("Microphone reconnected. Listening again.").into();
+    }
+
+    // ------------------------------------------------------------ game
+
+    /// Like [`Self::toggle_game`], but asks before throwing away game progress.
+    pub fn request_game_toggle(&mut self) {
+        if self.game.open && !self.game.request_leave(true) {
+            self.drawer = None;
+            return;
+        }
+        self.toggle_game();
+    }
+
+    pub fn toggle_game(&mut self) {
+        self.drawer = None;
+        if self.game.open {
+            self.game.persist = self.store.enabled;
+            self.game.leave();
+            self.game_assets.clear();
+            self.game_moving = false;
+            self.status = tr("Ready. All audio is processed locally and kept only in memory.").into();
+            return;
+        }
+        self.stop_listening();
+        self.tone.close();
+        self.replay.close();
+        self.sync_playback();
+        self.game.persist = self.store.enabled;
+        self.game.input = self.input.and_then(|i| self.inputs.devices.get(i)).cloned();
+        self.game.set_output(self.output.and_then(|i| self.outputs.devices.get(i)).cloned());
+        self.status = tr("Clip Match is open. Takes stay in memory unless you save them.").into();
+        self.game.enter();
+    }
+
+    fn step_game(&mut self) -> bool {
+        let g = &mut self.game;
+        g.persist = self.store.enabled;
+        let input = self.input.and_then(|i| self.inputs.devices.get(i));
+        if input.map(|d| &d.name) != g.input.as_ref().map(|d| &d.name) {
+            g.input = input.cloned();
+        }
+        let output = self.output.and_then(|i| self.outputs.devices.get(i));
+        if output.map(|d| &d.name) != g.output.as_ref().map(|d| &d.name) {
+            g.set_output(output.cloned());
+        }
+        g.gate = self.detection.gate;
+        g.boost = self.engine.input_boost();
+        g.raw = self.engine.raw_input;
+        if g.close_requested {
+            g.close_requested = false;
+            self.toggle_game();
+            return true;
+        }
+        let moving = g.tick();
+        if !g.message.is_empty() {
+            let m = std::mem::take(&mut g.message);
+            if m == tr(capture::MIC_BLOCKED) || m == tr(capture::MIC_BUSY) {
+                self.fail("Microphone error", m);
+            } else {
+                g.notice = (m.clone(), g.now());
+                self.status = m;
+            }
+        }
+        moving || self.game_moving
+    }
+
     pub fn start_listening(&mut self) {
+        self.cancel_reconnect();
+        self.reconnected = None;
         // A microphone plugged in after launch should work without a manual rescan.
         if cfg!(windows) && self.input.is_none() {
             self.populate_devices();
@@ -394,6 +568,7 @@ impl App {
     }
 
     pub fn stop_listening(&mut self) {
+        self.cancel_reconnect();
         if !self.engine.is_running() && self.worker.is_none() {
             return;
         }
@@ -574,7 +749,7 @@ impl App {
                     dir.join(format!("session-{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}.csv"))
                 }
             };
-            self.stats.export_csv(&path, lo, hi)?;
+            self.stats.export_csv_in(&path, lo, hi, self.language)?;
             Ok::<_, std::io::Error>(path)
         })();
         match result {
@@ -798,7 +973,7 @@ impl App {
         };
         self.shown = Some(s);
         self.gauge.set(s.display_pitch, self.bands.target());
-        self.cents.set(Some(crate::dsp::hz_to_note(s.display_pitch).1 as f32));
+        self.cents.set(Some(crate::dsp::note_parts(s.display_pitch).map_or(0.0, |n| n.2) as f32));
         self.brightness.set(brightness_pos(s.centroid));
         if !self.paused {
             self.spectrum.set_markers(s.f1, s.f2, s.centroid);
@@ -811,14 +986,19 @@ impl App {
         }
         if self.engine.health() == Health::Disconnected {
             let why = self.engine.last_error();
+            let device = self.engine.device.clone();
             self.stop_listening();
             self.health = Some((tr("● Microphone disconnected").into(), true));
             self.status = tr("The microphone stopped responding. Reconnect it and press Refresh.").into();
-            if let Some(why) = why {
-                if why == capture::MIC_BLOCKED || why == capture::MIC_BUSY {
-                    self.fail("Microphone error", why);
-                } else if why != capture::MIC_GONE {
-                    self.status = format!("{} ({why})", self.status);
+            match why {
+                Some(why) if why == capture::MIC_BLOCKED || why == capture::MIC_BUSY => self.fail("Microphone error", why),
+                why => {
+                    if let Some(d) = device {
+                        self.await_device(d);
+                    }
+                    if let Some(why) = why.filter(|w| w != capture::MIC_GONE) {
+                        self.status = format!("{} ({})", self.status, tr(&why));
+                    }
                 }
             }
             return;
@@ -865,10 +1045,15 @@ impl App {
             self.update_stats();
         }
         self.health_clock += dt;
-        if self.health_clock >= 0.1 {
+        if self.health_clock >= 0.1 || self.reconnect.is_some() {
             self.health_clock = 0.0;
             self.check_health();
+            self.try_reconnect();
         }
+        if self.game.open {
+            return self.step_game();
+        }
+        self.game.tick();
         let live = self.listening() && !self.replaying;
         let mut moving = false;
         moving |= self.meter.animate(dt);
@@ -978,6 +1163,7 @@ impl App {
     pub fn resolve_wipe(&mut self, yes: bool) {
         self.confirm_wipe = false;
         if yes {
+            self.game.forget_options();
             if let Err(e) = self.store.disable() {
                 self.fail("Could not save settings", e.to_string());
             }
@@ -1030,6 +1216,8 @@ impl App {
             return;
         }
         self.shut_down = true;
+        self.game.persist = self.store.enabled;
+        self.game.leave();
         self.record_session();
         self.save_settings();
         self.engine.stop();

@@ -82,7 +82,7 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
             app.select_output(i);
         }
         if toggle(ui, t, &mut app.ignore_bleed, "Ignore tone bleed")
-            .on_hover_text(tr("Skip frames where the microphone only hears the reference tone from your speakers"))
+            .on_hover_text(tr("Filter the reference tone out of the microphone signal when it leaks from your speakers"))
             .changed()
         {
             app.sync_playback();

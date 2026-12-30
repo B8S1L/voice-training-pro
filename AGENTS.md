@@ -9,3 +9,4 @@
 - New interface text needs a row in `src/i18n_table.rs` for every supported language.
 - Keep `README.md` and `docs/` in step with user-facing changes.
 - Keep the code working on both Linux and Windows.
+- Clip Match pack settings are declared as `Slot`s in `src/packs.rs`. Keep `docs/CLIP-MATCH.md` current.

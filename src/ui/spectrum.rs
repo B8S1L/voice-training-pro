@@ -1,8 +1,8 @@
 //! Compact live FFT strip with formant, centroid and harmonic markers.
 
-use eframe::egui::{Align2, Pos2, Rect, Shape, Ui, Vec2};
+use eframe::egui::{Align2, Pos2, Rect, Ui, Vec2};
 
-use super::widgets::{dashed, ease, mono, stroke};
+use super::widgets::{dashed, ease, mono, stroke, stroke_into, Recycled};
 use crate::dsp::{SpectrumColumn, HARMONIC_COUNT, SPECTRUM_BINS, SPECTRUM_HI, SPECTRUM_LO};
 use crate::themes::{alpha, mix, Theme};
 
@@ -14,6 +14,7 @@ pub struct SpectrumRibbon {
     peaks: [f32; RIBBON_BINS],
     markers: [f64; 3],
     markers_on: bool,
+    mesh: Recycled,
     marker_alpha: f32,
     pub show_harmonics: bool,
     pub harmonics: Option<[f32; HARMONIC_COUNT]>,
@@ -27,6 +28,7 @@ impl Default for SpectrumRibbon {
             peaks: [0.0; RIBBON_BINS],
             markers: [0.0; 3],
             markers_on: false,
+            mesh: Recycled::default(),
             marker_alpha: 0.0,
             show_harmonics: false,
             harmonics: None,
@@ -80,7 +82,7 @@ impl SpectrumRibbon {
         moving | ease(&mut self.marker_alpha, if self.markers_on { 1.0 } else { 0.0 }, 8.0, dt)
     }
 
-    pub fn show(&self, ui: &mut Ui, t: &Theme, rect: Rect) {
+    pub fn show(&mut self, ui: &mut Ui, t: &Theme, rect: Rect) {
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 8, t.inset);
         let left = rect.left() + 44.0;
@@ -90,16 +92,17 @@ impl SpectrumRibbon {
         let x_for = |hz: f64| left + width * ((hz.clamp(SPECTRUM_LO, SPECTRUM_HI) / SPECTRUM_LO).ln() / (SPECTRUM_HI / SPECTRUM_LO).ln()) as f32;
         p.text(Pos2::new(left - 6.0, (top + bottom) / 2.0), Align2::RIGHT_CENTER, "FFT", mono(9.5), t.faint);
         let step = width / RIBBON_BINS as f32;
-        let mut env = Vec::with_capacity(RIBBON_BINS);
+        let mesh = self.mesh.begin();
         for i in 0..RIBBON_BINS {
             let f = i as f32 / (RIBBON_BINS - 1) as f32;
             let c = if f < 0.55 { mix(t.spectrum_a, t.spectrum_b, f / 0.55) } else { mix(t.spectrum_b, t.spectrum_c, (f - 0.55) / 0.45) };
             let h = (self.levels[i] * height).max(1.5);
             let x = left + i as f32 * step;
-            p.rect_filled(Rect::from_min_size(Pos2::new(x + 1.0, bottom - h), Vec2::new((step - 2.0).max(1.0), h)), 1, alpha(c, 0.85));
-            env.push(Pos2::new(x + step / 2.0, bottom - self.peaks[i] * height));
+            mesh.add_colored_rect(Rect::from_min_size(Pos2::new(x + 1.0, bottom - h), Vec2::new((step - 2.0).max(1.0), h)), alpha(c, 0.85));
         }
-        p.add(Shape::line(env, stroke(1.2, alpha(t.spectrum_b, 0.5))));
+        let peaks = &self.peaks;
+        stroke_into(mesh, RIBBON_BINS, |i| Pos2::new(left + (i as f32 + 0.5) * step, bottom - peaks[i] * height), stroke(1.2, alpha(t.spectrum_b, 0.5)));
+        self.mesh.paint(&p);
         for (hz, name) in [(100.0, "100"), (250.0, "250"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (4000.0, "4k")] {
             p.text(Pos2::new(x_for(hz), rect.top() + 2.0), Align2::CENTER_TOP, name, mono(9.0), t.faint);
         }

@@ -1,6 +1,6 @@
 # Maintainer: Voice Training Pro contributors
 pkgname=voice-training-pro
-pkgver=1.3.1
+pkgver=1.4.0
 pkgrel=1
 pkgdesc="Local-first real-time voice training and biofeedback"
 arch=('x86_64' 'aarch64')
@@ -42,3 +42,5 @@ package() {
   install -Dm644 assets/fonts/OFL.txt "$pkgdir/usr/share/licenses/$pkgname/FONT-LICENSES.txt"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
 }
+  install -Dm644 CHANGELOG.md "$pkgdir/usr/share/doc/$pkgname/CHANGELOG.md"
+  cp -r docs "$pkgdir/usr/share/doc/$pkgname/docs"

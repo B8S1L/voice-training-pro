@@ -65,7 +65,7 @@ jobs:
           name="voice-training-pro-$version-x86_64-linux"
           mkdir -p "$name"
           cp target/release/voice-training-pro README.md LICENSE packaging/voice-training-pro.desktop packaging/voice-training-pro.svg "$name/"
-          cp docs/CLIP-MATCH.md "$name/"; cp assets/fonts/OFL.txt "$name/FONT-LICENSES.txt"
+          cp CHANGELOG.md "$name/"; cp -r docs "$name/docs"; cp assets/fonts/OFL.txt "$name/FONT-LICENSES.txt"
           tar -czf "dist/$name.tar.gz" "$name"
           packaging/appimage/build-appimage.sh target/release/voice-training-pro dist
 
@@ -115,7 +115,8 @@ jobs:
           $version = $env:GITHUB_REF_NAME.Substring(1)
           $name = "voice-training-pro-$version-x86_64-windows"
           New-Item -ItemType Directory -Force -Path dist, $name | Out-Null
-          Copy-Item target/release/voice-training-pro.exe, README.md, LICENSE, docs/CLIP-MATCH.md -Destination $name
+          Copy-Item target/release/voice-training-pro.exe, README.md, CHANGELOG.md, LICENSE -Destination $name
+          Copy-Item -Recurse docs -Destination "$name/docs"
           Copy-Item assets/fonts/OFL.txt -Destination "$name/FONT-LICENSES.txt"
           Compress-Archive -Path $name -DestinationPath "dist/$name.zip"
 

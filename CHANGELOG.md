@@ -3,35 +3,52 @@
 Every release needs its own `## [x.y.z] - YYYY-MM-DD` section. That section becomes the release notes
 on GitHub.
 
-## [Unreleased]
+## [1.4.0] - 2026-12-30
+
+This release adds **Clip Match**, a voice imitation game, along with a Windows installer, better
+audio analysis and a fully rewritten set of guides.
 
 ### Added
 
-- **Clip Match**, a side game where you imitate your own voice and movie clips and get scored on
-  pitch, timing and sound. Open it from the header or with **M**.
-- **Game Show** for one to four local players, **Practice**, and a **Dub** mode that records a
-  voiceover for a scene line by line or in one freestyle take.
-- **Customizable packs** for voices, contestants, judges, hosts, studios, menus and soundboards, with a
-  built-in editor, zip sharing and downloads from a link.
-- **Optional Twitch chat** that can vote on takes, choose clips, trigger sounds and offer packs for
-  your approval.
-- **Smoother interface.** Drawers slide in, buttons react to hover and presses, and Clip Match animates
-  votes, scores and wins. A **Reduce motion** option keeps things calm.
+- **Clip Match.** Hear a clip, copy it with your voice and get scored on pitch, timing and sound.
+  Open it from the header or press **M**. Bring your own audio or video clips.
+- **Game Show** for one to four players on the same computer, judged by a panel of up to five.
+- **Practice** mode with a score breakdown and a tip after every attempt.
+- **Dub mode.** Voice a scene of up to 10 minutes line by line or in one freestyle take, pick which
+  characters to play, and keep or export the result.
+- **Custom packs** for voices, contestants, judges, hosts, studios, menus and soundboards. Build them
+  in the editor, share them as `.zip` files or download them from a link. Many packs made for The
+  Choicer Voicer can be imported.
+- **Twitch Show.** Chat can vote on takes, choose the next clip, trigger sounds and offer packs for
+  your approval. It is off until you connect and needs no login.
+- **Game options** for scoring weights, strictness, judging in any key, retakes, timing and volume.
 - **Windows installer** with Start menu and desktop shortcuts, an uninstaller and five languages.
-- **Automatic reconnect.** Listening resumes when an unplugged microphone comes back.
+- **Automatic reconnect.** Listening resumes when an unplugged microphone comes back within two
+  minutes.
+- **Smoother interface.** Panels slide in, buttons respond to hover and presses, and Clip Match
+  animates votes, scores and wins. **Reduce motion** keeps the game calm.
 
-### Changed
+### Improved
 
-- Formant correction models more of the vocal tract and allows for uncertainty in F1.
-- Session stats stay exact however long a session runs.
-- The octave-jump guard uses the spectrum to accept or reject clear jumps immediately.
+- **Tone bleed filtering** now removes the reference tone while you speak.
+- **Formant correction** models more of the vocal tract and allows for uncertainty in F1, so the
+  weight cue varies less between vowels.
+- **Octave-jump guard** uses the spectrum to accept or reject clear jumps immediately.
+- **Session stats** stay exact no matter how long a session runs.
 - Unplugged and stalled microphones are noticed sooner.
-- Tone bleed filtering now removes the tone while you speak.
-- Small windows keep the side cards beside the graph and shrink the interface less.
-- The graphs reuse their drawing buffers between frames.
-- The copied summary, CSV export and audio driver errors follow the chosen language.
-- ALSA devices show friendlier names.
-- Windows builds carry an icon and version details, and releases can be code-signed.
+- Small windows keep the side cards beside the graph more often and shrink the interface less.
+- Graphs reuse their drawing buffers between frames.
+- The copied summary, CSV export and audio driver errors now follow your chosen language.
+- ALSA devices on Linux have friendlier names.
+- The Windows program carries an icon and version details, and releases can be code-signed.
+- **Documentation** has been rewritten, with guides for installation, training, Clip Match, making
+  packs, troubleshooting and privacy, plus screenshots.
+
+### Getting started with Clip Match
+
+Read the [Clip Match guide](https://github.com/B8S1L/voice-training-pro/blob/v1.4.0/docs/CLIP-MATCH.md)
+or learn [how to make packs](https://github.com/B8S1L/voice-training-pro/blob/v1.4.0/docs/PACKS.md).
+Install [FFmpeg](https://ffmpeg.org/) to see video.
 
 ## [1.3.1] - 2026-12-30
 

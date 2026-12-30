@@ -1,20 +1,69 @@
 # Screenshots
 
-No screenshots are checked in yet. To add them:
+[← Home](../README.md) · [User guide](GUIDE.md) · [Clip Match](CLIP-MATCH.md)
 
-1. Run the app with `cargo run --release` and size the window to 1440×900.
-2. Capture the window, for example with `grim docs/pitch.png` on Wayland or `scrot -u docs/pitch.png`
-   on X11, or `Win+Shift+S` on Windows.
-3. Suggested shots:
-   - `docs/pitch.png`: the pitch trace in Midnight Studio
-   - `docs/spectrogram.png`: the spectrogram with markers on
-   - `docs/harmonics.png`: the harmonics view in Forest Moss
-   - `docs/prompts.png`: the Prompts drawer
-   - `docs/history.png`: History with the progress chart and session notes
-4. Embed them near the top of `README.md`:
+These screenshots were made with synthetic audio and sample data.
 
-   ```markdown
-   ![Pitch view](docs/pitch.png)
-   ```
+## Training
 
-Check that no personal device names or private notes are visible before committing.
+### Pitch
+
+![Pitch view](images/pitch.jpg)
+
+Your pitch over the last 10 seconds, with the target range, session stats and resonance beside it.
+
+### Spectrogram
+
+![Spectrogram view](images/spectrogram.jpg)
+
+The frequencies in your voice over time, with formant markers.
+
+### Harmonics
+
+![Harmonics view in the Forest Moss theme](images/harmonics.jpg)
+
+The strength of your first eight harmonics, shown in the Forest Moss theme.
+
+### Prompts
+
+![Practice prompts panel](images/prompts.jpg)
+
+A reading passage with the Read, Hum, Replay steps.
+
+### History
+
+![History panel](images/history.jpg)
+
+Progress across saved sessions, each with its own note.
+
+## Clip Match
+
+### Lobby
+
+![Clip Match lobby](images/lobby.jpg)
+
+Choose packs, players, rounds and a way to play.
+
+### Game Show
+
+![Game Show judging](images/show.jpg)
+
+Three of five judges approve this take.
+
+### Results
+
+![Game Show results](images/winner.jpg)
+
+The final standings.
+
+### Practice
+
+![Practice result](images/practice.jpg)
+
+A score out of 100 with a breakdown and a tip.
+
+### Pack editor
+
+![Pack editor](images/editor.jpg)
+
+Trim a clip and give it a caption, tags and a character.

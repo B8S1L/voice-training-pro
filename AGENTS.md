@@ -7,3 +7,5 @@
   `packaging/aur/PKGBUILD` together.
 - Run `cargo test --locked` before tagging a release.
 - New interface text needs a row in `src/i18n_table.rs` for every supported language.
+- Keep `README.md` and `docs/` in step with user-facing changes.
+- Keep the code working on both Linux and Windows.

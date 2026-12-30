@@ -3,6 +3,30 @@
 Every release needs its own `## [x.y.z] - YYYY-MM-DD` section. That section becomes the release notes
 on GitHub.
 
+## [1.3.1] - 2026-12-30
+
+<!-- windows-only -->
+
+Windows hotfix for microphones that delivered no sound to the app.
+
+### Added
+
+- **Microphone section in Settings** with an **Input boost** slider for quiet microphones and the
+  format of the active stream.
+- **Bypass Windows effects** on Windows, plus shortcuts to the Windows microphone privacy and sound
+  settings.
+
+### Fixed
+
+- **Windows microphone capture** now talks to WASAPI directly in the microphone's own format, reads
+  audio on a timer, and tries other capture modes when one fails, delivers nothing or stays silent.
+- Windows microphones get more time to start before the app treats them as disconnected, and brief
+  driver errors are recovered automatically.
+- Multichannel microphones with empty or opposite-polarity channels no longer sound quiet or silent.
+- 24-bit, 8-bit and 64-bit float input formats are accepted.
+- The app explains blocked microphone access, exclusive use by another app, and a microphone that is
+  muted or turned down to 0 in Windows. Other driver errors are shown in the status bar.
+
 ## [1.3.0] - 2026-12-28
 
 ### Added

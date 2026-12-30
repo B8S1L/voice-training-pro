@@ -487,10 +487,16 @@ fn modals(app: &mut App, ctx: &Context) {
         let m = egui::Modal::new(egui::Id::new("error")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.heading(title);
+            let blocked = cfg!(windows) && msg == tr(crate::capture::MIC_BLOCKED);
             ui.label(msg);
-            if ui.button(tr("OK")).clicked() {
-                app.error = None;
-            }
+            ui.horizontal(|ui| {
+                if blocked && ui.button(tr("Microphone privacy")).clicked() {
+                    crate::capture::open_windows_settings("ms-settings:privacy-microphone");
+                }
+                if ui.button(tr("OK")).clicked() {
+                    app.error = None;
+                }
+            });
         });
         if m.should_close() {
             app.error = None;

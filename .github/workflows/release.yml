@@ -11,9 +11,10 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  linux:
-    # An older base keeps the AppImage usable on more distributions.
-    runs-on: ubuntu-22.04
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      windows_only: ${{ steps.kind.outputs.windows_only }}
     steps:
       - uses: actions/checkout@v4
 
@@ -23,7 +24,22 @@ jobs:
           test "v$version" = "$GITHUB_REF_NAME"
 
       - name: Read changelog
-        run: packaging/release-notes.sh "$GITHUB_REF_NAME" > /dev/null
+        id: kind
+        run: |
+          packaging/release-notes.sh "$GITHUB_REF_NAME" > notes.md
+          if grep -q '^<!-- windows-only -->' notes.md; then
+            echo "windows_only=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "windows_only=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  linux:
+    needs: prepare
+    if: needs.prepare.outputs.windows_only != 'true'
+    # An older base keeps the AppImage usable on more distributions.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Install audio and graphics system packages
         run: |
@@ -58,6 +74,7 @@ jobs:
           path: dist/*
 
   windows:
+    needs: prepare
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -86,7 +103,8 @@ jobs:
           path: dist/*
 
   publish:
-    needs: [linux, windows]
+    needs: [prepare, linux, windows]
+    if: ${{ !cancelled() && needs.windows.result == 'success' && (needs.linux.result == 'success' || needs.prepare.outputs.windows_only == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -99,9 +117,20 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          WINDOWS_ONLY: ${{ needs.prepare.outputs.windows_only }}
         run: |
           notes="$RUNNER_TEMP/notes.md"
-          packaging/release-notes.sh "$GITHUB_REF_NAME" > "$notes"
+          packaging/release-notes.sh "$GITHUB_REF_NAME" | sed '/^<!-- windows-only -->/d' | sed '/./,$!d' > "$notes"
+          title="Voice Training Pro $GITHUB_REF_NAME"
+          if [ "$WINDOWS_ONLY" = "true" ]; then
+            title="$title (Windows hotfix)"
+            # Keep the newest Linux packages downloadable from the latest release.
+            previous="$(gh release view --json tagName --jq .tagName)"
+            gh release download "$previous" --dir dist --pattern '*.tar.gz' --pattern '*.AppImage'
+          fi
           printf '\n## Downloads\n\n- **Linux AppImage:** `chmod +x VoiceTrainingPro-*.AppImage && ./VoiceTrainingPro-*.AppImage`\n- **Linux tarball:** extract it and run `./voice-training-pro`.\n- **Windows:** extract the zip and run `voice-training-pro.exe`.\n' >> "$notes"
+          if [ "$WINDOWS_ONLY" = "true" ]; then
+            printf '\nThe Linux packages are the unchanged builds from the previous full release.\n' >> "$notes"
+          fi
           (cd dist && sha256sum -- *.tar.gz *.AppImage *.zip > SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" dist/* --title "Voice Training Pro $GITHUB_REF_NAME" --notes-file "$notes"
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$title" --notes-file "$notes"

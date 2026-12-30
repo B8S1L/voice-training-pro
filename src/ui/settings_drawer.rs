@@ -11,6 +11,37 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
     let t = app.t();
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 10.0;
+        section(ui, t, "Microphone");
+        let mut boost = app.engine.input_boost();
+        if param(ui, t, "Input boost", &mut boost, (0.0, crate::capture::MAX_INPUT_BOOST_DB), 1.0, ".0 dB", t.accent)
+            .on_hover_text(tr("Make a quiet microphone louder inside this app."))
+            .changed()
+        {
+            app.engine.set_input_boost(boost);
+        }
+        if cfg!(windows) {
+            let mut raw = app.engine.raw_input;
+            if toggle(ui, t, &mut raw, "Bypass Windows effects")
+                .on_hover_text(tr("Record without Windows noise reduction and other effects, when the microphone supports it."))
+                .changed()
+            {
+                app.set_raw_input(raw);
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(tr("Microphone privacy")).clicked() {
+                    crate::capture::open_windows_settings("ms-settings:privacy-microphone");
+                }
+                if ui.button(tr("Sound settings")).clicked() {
+                    crate::capture::open_windows_settings("ms-settings:sound");
+                }
+            });
+        }
+        let details = app.engine.details();
+        if !details.is_empty() {
+            ui.label(RichText::new(details).size(11.0).color(t.faint));
+        }
+
+        ui.separator();
         section(ui, t, "Detection");
         let d = &mut app.detection;
         let mut changed = param(ui, t, "Noise gate", &mut d.gate, (-80.0, -10.0), 1.0, ".0 dBFS", t.accent)

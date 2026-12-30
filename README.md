@@ -8,8 +8,8 @@
 
 ## What It Is
 
-Voice Training Pro is a local-first desktop voice-training app for Linux and Windows, written in Rust and inspired by
-Voice Tools. It listens to your microphone and shows you what your voice is doing in real time, so you
+Voice Training Pro is a local-first desktop voice-training app for Linux and Windows, written in Rust
+and inspired by Voice Tools. It listens to your microphone and shows you what your voice is doing in real time, so you
 can practise pitch, resonance and vocal weight with live feedback. It analyses your voice and never
 changes it.
 
@@ -58,10 +58,13 @@ libraries, and it can be higher on some Wayland setups.
 ### Prebuilt packages
 
 Tagged releases on the [Releases page](https://github.com/B8S1L/voice-training-pro/releases) include
-a Linux AppImage and tarball, and a Windows zip.
+a Linux AppImage and tarball, and a Windows zip. A Windows hotfix release carries over the Linux
+packages from the release before it.
 
-**Windows:** download the `-windows.zip`, extract it and run `voice-training-pro.exe`. Allow microphone
-access for desktop apps under **Settings → Privacy & security → Microphone**.
+**Windows (10 or 11, 64-bit):** download `voice-training-pro-<version>-x86_64-windows.zip`, extract it
+and run `voice-training-pro.exe`. No installation is needed. If Windows SmartScreen appears, choose
+**More info → Run anyway**. Allow microphone access for desktop apps under
+**Settings → Privacy & security → Microphone**.
 
 **Linux:**
 
@@ -99,6 +102,7 @@ plain ALSA otherwise. On Arch, install `pipewire-pulse` if you want the full lis
 ### Windows requirements
 
 Install Rust with the MSVC toolchain and the Visual Studio C++ Build Tools that rustup asks for.
+Audio uses WASAPI, so no extra audio packages are needed.
 
 ### Build, run and test
 
@@ -110,8 +114,8 @@ cargo run --release
 cargo test
 ```
 
-The binary is written to `target/release/voice-training-pro` (`voice-training-pro.exe` on Windows). To check your actual microphone and
-speakers, run the optional hardware test:
+The binary is written to `target/release/voice-training-pro` (`voice-training-pro.exe` on Windows).
+To check your actual microphone and speakers, run the optional hardware test:
 
 ```bash
 cargo test live_audio -- --ignored --nocapture
@@ -120,7 +124,8 @@ cargo test live_audio -- --ignored --nocapture
 ## Controls & Workflow
 
 1. **Listen.** Pick a microphone in the header and press **Start Listening**. Use **↻** to rescan
-   devices. You can switch microphones while listening.
+   devices. You can switch microphones while listening. **Settings → Microphone** has an **Input
+   boost** slider for quiet microphones.
 2. **Choose a target band.** Select Low (85–155 Hz), Neutral (145–185 Hz), High (180–255 Hz) or Custom
    (150–220 Hz) and fine-tune it with the Min and Max sliders. **Lock** keeps the band fixed while you
    work on resonance.
@@ -143,6 +148,19 @@ cargo test live_audio -- --ignored --nocapture
    guard, formant correction, the output device, tone-bleed filtering, language, interface size and
    storage.
 
+### Language
+
+The app starts in your system language when it is English, Spanish, French, German or Portuguese,
+and in English otherwise. Change it under **Settings → Display → Language**. The interface, tooltips,
+status messages and practice texts switch right away. Your choice is remembered when
+**Remember settings and script** is on.
+
+### Session notes
+
+Write a note of up to 300 characters under **Training → Session notes**. It is included in
+**Copy Summary**. With **Remember settings and script** on, the note is stored with that session when
+you reset or close it. In **History**, use **Add note** or **Edit note** on any saved session.
+
 ### Keyboard shortcuts
 
 | Key | Action |
@@ -158,6 +176,17 @@ cargo test live_audio -- --ignored --nocapture
 | Esc | Close the open drawer |
 
 Shortcuts are ignored while you type in a text box.
+
+### No microphone input on Windows
+
+1. Open **Settings → Microphone → Microphone privacy** and allow microphone access for desktop apps.
+2. Pick the right microphone in the header. Virtual devices from apps such as SteelSeries Sonar,
+   Voicemeeter or NVIDIA Broadcast stay silent while their app is closed.
+3. Check in **Sound settings** that the microphone is unmuted and its input volume is up.
+4. Turn on **Bypass Windows effects** if Windows noise reduction cuts out your voice.
+5. Raise **Input boost** if the level meter barely moves.
+
+The line under those controls shows the active capture format. Include it when reporting a problem.
 
 ## Privacy & Storage
 
@@ -181,8 +210,9 @@ Shortcuts are ignored while you type in a text box.
   memory bounded.
 - **The octave-jump guard folds frames.** Brief, low-confidence octave jumps are moved back into the
   previous octave. A real octave leap that lasts longer than three frames is followed.
-- **Disconnects take about a second to notice.** A microphone that disappears from the device list or
-  stops delivering audio for 1 second is treated as disconnected.
+- **Disconnects take a moment to notice.** On Linux, a microphone that disappears from the device list
+  or stops delivering audio for 1 second is treated as disconnected. On Windows, an unplugged
+  microphone is noticed within about half a second and a stalled one after 4 seconds.
 - **Mic bleed filtering only catches the tone on its own.** If you speak while the tone leaks from
   speakers, the tone can still colour the reading. Use headphones for the best results.
 - **Layout.** The interface shrinks automatically to fit small windows, down to 70%. On windows that
@@ -203,7 +233,8 @@ Shortcuts are ignored while you type in a text box.
 
 - [Architecture and DSP notes](docs/ARCHITECTURE.md)
 - [Screenshots](docs/SCREENSHOTS.md)
-- [Packaging](packaging/README.md)
+- [Packaging and releases](packaging/README.md)
+- [Contributing notes](AGENTS.md)
 - [Changelog](CHANGELOG.md)
 
 ## Support

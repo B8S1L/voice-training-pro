@@ -1,7 +1,7 @@
 //! Microphone capture, lock-free transfer and the in-memory replay history.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -9,11 +9,15 @@ use cpal::{FromSample, Sample, SampleFormat, SizedSample, StreamConfig};
 use rtrb::{Consumer, Producer, RingBuffer};
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::capture::{boost_gain, Downmixer, MicLevel};
+
 pub const PREFERRED_SAMPLE_RATE: u32 = 44100;
 pub const REPLAY_SECONDS: f64 = 30.0;
 pub const STALL_SECONDS: f64 = 1.0;
 /// How often the watcher checks that the active microphone still exists.
 pub const PRESENCE_SECONDS: f64 = 0.4;
+/// Windows microphones, especially Bluetooth ones, can take longer to start.
+pub const WINDOWS_STALL_SECONDS: f64 = 4.0;
 pub(crate) const OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 pub type AudioResult<T> = Result<T, String>;
@@ -127,10 +131,12 @@ pub fn alsa_label(id: &str, desc: &str) -> String {
 }
 
 /// Watches whether the active input device is still present.
+#[cfg_attr(windows, allow(dead_code))]
 struct PresenceWatcher {
     stop: Arc<AtomicBool>,
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 impl PresenceWatcher {
     fn start(id: cpal::DeviceId, shared: Arc<CaptureShared>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
@@ -199,6 +205,16 @@ fn format_rank(f: SampleFormat) -> u8 {
     }
 }
 
+fn input_rank(f: SampleFormat) -> u8 {
+    match f {
+        SampleFormat::I24 => 4,
+        SampleFormat::F64 => 5,
+        SampleFormat::U8 => 6,
+        SampleFormat::I8 => 7,
+        _ => format_rank(f),
+    }
+}
+
 /// Candidate stream configurations, best first.
 pub(crate) fn stream_candidates(dev: &AudioDevice, dir: Direction, preferred: u32) -> AudioResult<Vec<cpal::SupportedStreamConfig>> {
     let (default, ranges): (_, Vec<_>) = match dir {
@@ -212,8 +228,12 @@ pub(crate) fn stream_candidates(dev: &AudioDevice, dir: Direction, preferred: u3
         ),
     };
     let native = default.as_ref().map(|c| c.sample_rate()).unwrap_or(0);
+    let rank_of = if dir == Direction::Input { input_rank } else { format_rank };
+    // WASAPI capture is most dependable in the format Windows itself uses.
+    let native_first = cfg!(windows) && dir == Direction::Input;
+    let order = if native_first { [native, preferred] } else { [preferred, native] };
     let mut rates = Vec::new();
-    for r in [preferred, native, 48000, 44100, 32000, 22050, 16000] {
+    for r in [order[0], order[1], 48000, 44100, 32000, 22050, 16000] {
         if r >= 8000 && !rates.contains(&r) {
             rates.push(r);
         }
@@ -223,7 +243,7 @@ pub(crate) fn stream_candidates(dev: &AudioDevice, dir: Direction, preferred: u3
     for rate in rates {
         let mut best: Option<(u32, cpal::SupportedStreamConfig)> = None;
         for r in &ranges {
-            let rank = format_rank(r.sample_format());
+            let rank = rank_of(r.sample_format());
             if rank == 9 || r.channels() == 0 {
                 continue;
             }
@@ -239,8 +259,13 @@ pub(crate) fn stream_candidates(dev: &AudioDevice, dir: Direction, preferred: u3
         }
     }
     if let Ok(cfg) = default {
-        if format_rank(cfg.sample_format()) != 9 && cfg.sample_rate() >= 8000 && !out.contains(&cfg) {
-            out.push(cfg);
+        if rank_of(cfg.sample_format()) != 9 && cfg.sample_rate() >= 8000 && cfg.channels() > 0 {
+            if native_first {
+                out.retain(|c| *c != cfg);
+                out.insert(0, cfg);
+            } else if !out.contains(&cfg) {
+                out.push(cfg);
+            }
         }
     }
     if out.is_empty() {
@@ -335,6 +360,7 @@ pub struct CaptureSink {
     producer: Producer<f32>,
     shared: Arc<CaptureShared>,
     channels: usize,
+    mixer: Option<Downmixer>,
 }
 
 pub struct CaptureShared {
@@ -343,6 +369,11 @@ pub struct CaptureShared {
     failed: AtomicBool,
     last_callback_ms: AtomicU64,
     started: AtomicBool,
+    gain: AtomicF32,
+    level: AtomicU32,
+    // Only written when a stream opens, changes or fails.
+    error: Mutex<Option<String>>,
+    details: Mutex<String>,
     epoch: Instant,
 }
 
@@ -354,18 +385,63 @@ impl CaptureShared {
             failed: AtomicBool::new(false),
             last_callback_ms: AtomicU64::new(0),
             started: AtomicBool::new(false),
+            gain: AtomicF32::new(1.0),
+            level: AtomicU32::new(0),
+            error: Mutex::new(None),
+            details: Mutex::new(String::new()),
             epoch: Instant::now(),
         }
     }
     fn now_ms(&self) -> u64 {
         self.epoch.elapsed().as_millis() as u64
     }
-    fn touch(&self) {
+    pub(crate) fn touch(&self) {
         self.last_callback_ms.store(self.now_ms(), Ordering::Relaxed);
+    }
+    pub(crate) fn arrived(&self) {
+        self.touch();
+        self.started.store(true, Ordering::Relaxed);
+    }
+    pub(crate) fn fail(&self, why: String) {
+        if let Ok(mut e) = self.error.lock() {
+            e.get_or_insert(why);
+        }
+        self.failed.store(true, Ordering::Relaxed);
+    }
+    pub(crate) fn set_details(&self, text: String) {
+        if let Ok(mut d) = self.details.lock() {
+            *d = text;
+        }
+    }
+    pub(crate) fn level(&self) -> MicLevel {
+        MicLevel::from_code(self.level.load(Ordering::Relaxed))
+    }
+    #[cfg(windows)]
+    pub(crate) fn set_level(&self, level: MicLevel) {
+        self.level.store(level.code(), Ordering::Relaxed);
+    }
+    #[cfg(windows)]
+    pub(crate) fn add_overflows(&self, n: u64) {
+        if n > 0 {
+            self.overflow.fetch_add(n, Ordering::Relaxed);
+        }
     }
 }
 
 impl CaptureSink {
+    pub(crate) fn pair(rate: u32, channels: usize, shared: Arc<CaptureShared>) -> (CaptureSink, CaptureSource) {
+        let (producer, consumer) = RingBuffer::new(rate as usize);
+        (CaptureSink { producer, shared, channels, mixer: None }, CaptureSource { consumer })
+    }
+
+    /// Skip empty channels and avoid cancellation when mixing to mono.
+    pub fn adaptive(mut self, rate: u32) -> Self {
+        if self.channels > 1 {
+            self.mixer = Some(Downmixer::new(self.channels, rate));
+        }
+        self
+    }
+
     /// Downmix interleaved input to mono straight into the ring. No allocation, no locks.
     pub fn push_interleaved<T: Sample>(&mut self, data: &[T])
     where
@@ -383,17 +459,34 @@ impl CaptureSink {
         if n == 0 {
             return;
         }
+        let gain = self.shared.gain.load();
+        let clean = |v: f32| if v.is_finite() { v } else { 0.0 };
+        if let Some(m) = self.mixer.as_mut() {
+            m.observe(n, |f, c| clean(data[f * ch + c].to_sample::<f32>()));
+        }
+        let mixer = self.mixer.as_ref();
         if let Ok(chunk) = self.producer.write_chunk_uninit(n) {
             let inv = 1.0 / ch as f32;
             chunk.fill_from_iter(data.chunks_exact(ch).take(n).map(|frame| {
-                if ch == 1 {
-                    frame[0].to_sample::<f32>()
+                let v = if ch == 1 {
+                    clean(frame[0].to_sample::<f32>())
+                } else if let Some(m) = mixer {
+                    let mut acc = 0.0f32;
+                    for (c, &s) in frame.iter().enumerate() {
+                        acc += clean(s.to_sample::<f32>()) * m.weight(c);
+                    }
+                    acc
                 } else {
                     let mut acc = 0.0f32;
                     for &s in frame {
                         acc += s.to_sample::<f32>();
                     }
                     acc * inv
+                };
+                if gain == 1.0 {
+                    v
+                } else {
+                    (v * gain).clamp(-1.0, 1.0)
                 }
             }));
         }
@@ -451,11 +544,20 @@ pub enum Health {
     Disconnected,
 }
 
+enum LiveStream {
+    Cpal(cpal::Stream),
+    #[cfg(windows)]
+    Wasapi(#[allow(dead_code)] crate::wasapi::Capture),
+}
+
 pub struct AudioEngine {
     pub sample_rate: u32,
     pub device: Option<String>,
     pub history: Arc<History>,
-    stream: Option<cpal::Stream>,
+    stream: Option<LiveStream>,
+    boost_db: f64,
+    /// Ask Windows for the microphone signal without its audio effects.
+    pub raw_input: bool,
     watcher: Option<PresenceWatcher>,
     shared: Arc<CaptureShared>,
     configured: bool,
@@ -475,6 +577,8 @@ impl AudioEngine {
             device: None,
             history: Arc::new(History::new((PREFERRED_SAMPLE_RATE as f64 * REPLAY_SECONDS) as usize)),
             stream: None,
+            boost_db: 0.0,
+            raw_input: false,
             watcher: None,
             shared: Arc::new(CaptureShared::new()),
             configured: false,
@@ -497,8 +601,37 @@ impl AudioEngine {
         let s = &self.shared;
         let idle = s.now_ms().saturating_sub(s.last_callback_ms.load(Ordering::Relaxed)) as f64 / 1000.0;
         // Give a freshly opened device extra time to deliver its first buffer.
-        let idle = if s.started.load(Ordering::Relaxed) { idle } else { (idle - 1.0).max(0.0) };
+        let grace = if cfg!(windows) { WINDOWS_STALL_SECONDS - STALL_SECONDS } else { 0.0 };
+        let grace = if s.started.load(Ordering::Relaxed) { grace } else { grace + 1.0 + grace / 1.5 };
+        let idle = (idle - grace).max(0.0);
         classify_health(s.failed.load(Ordering::Relaxed), idle, self.overflow_count())
+    }
+
+    /// Why the stream stopped, when the driver said.
+    pub fn last_error(&self) -> Option<String> {
+        self.shared.error.lock().ok().and_then(|e| e.clone())
+    }
+
+    /// Backend and format of the most recent stream.
+    pub fn details(&self) -> String {
+        self.shared.details.lock().map(|d| d.clone()).unwrap_or_default()
+    }
+
+    pub fn mic_level(&self) -> MicLevel {
+        if self.stream.is_some() {
+            self.shared.level()
+        } else {
+            MicLevel::Normal
+        }
+    }
+
+    pub fn input_boost(&self) -> f64 {
+        self.boost_db
+    }
+
+    pub fn set_input_boost(&mut self, db: f64) {
+        self.boost_db = if db.is_finite() { db.clamp(0.0, crate::capture::MAX_INPUT_BOOST_DB) } else { 0.0 };
+        self.shared.gain.store(boost_gain(self.boost_db));
     }
 
     pub fn buffered_seconds(&self) -> f64 {
@@ -518,8 +651,7 @@ impl AudioEngine {
 
     /// Create the SPSC pair used between the capture callback and the DSP worker.
     pub fn channel(&self, channels: usize) -> (CaptureSink, CaptureSource) {
-        let (producer, consumer) = RingBuffer::new(self.sample_rate as usize);
-        (CaptureSink { producer, shared: self.shared.clone(), channels }, CaptureSource { consumer })
+        CaptureSink::pair(self.sample_rate, channels, self.shared.clone())
     }
 
     /// Open the microphone and return the consumer end for the DSP worker.
@@ -528,16 +660,38 @@ impl AudioEngine {
         let paused = self.shared.paused.load(Ordering::Relaxed);
         self.shared = Arc::new(CaptureShared::new());
         self.shared.paused.store(paused, Ordering::Relaxed);
+        self.shared.gain.store(boost_gain(self.boost_db));
+        #[cfg(windows)]
+        let native_error = match crate::wasapi::open(&dev.name, self.raw_input, self.shared.clone()) {
+            Ok((capture, rate, source)) => {
+                self.configure(rate, Some(dev.name.clone()));
+                self.stream = Some(LiveStream::Wasapi(capture));
+                return Ok(source);
+            }
+            Err(crate::wasapi::OpenError::Known(hint)) => return Err(hint.into()),
+            Err(crate::wasapi::OpenError::Other(e)) => e,
+        };
+        #[cfg(not(windows))]
+        let native_error = String::new();
+        self.start_cpal(dev).map_err(|e| if native_error.is_empty() { e } else { format!("{e} ({native_error})") })
+    }
+
+    fn start_cpal(&mut self, dev: &AudioDevice) -> AudioResult<CaptureSource> {
         let mut last = String::new();
         for cfg in stream_candidates(dev, Direction::Input, PREFERRED_SAMPLE_RATE)? {
             self.configure(cfg.sample_rate(), Some(dev.name.clone()));
             let (sink, source) = self.channel(cfg.channels() as usize);
+            let sink = sink.adaptive(cfg.sample_rate());
             let config = dev.stream_config(&cfg);
             let built = match cfg.sample_format() {
                 SampleFormat::F32 => build_input::<f32>(&dev.device, &config, sink),
                 SampleFormat::I16 => build_input::<i16>(&dev.device, &config, sink),
                 SampleFormat::I32 => build_input::<i32>(&dev.device, &config, sink),
                 SampleFormat::U16 => build_input::<u16>(&dev.device, &config, sink),
+                SampleFormat::I24 => build_input::<cpal::I24>(&dev.device, &config, sink),
+                SampleFormat::F64 => build_input::<f64>(&dev.device, &config, sink),
+                SampleFormat::U8 => build_input::<u8>(&dev.device, &config, sink),
+                SampleFormat::I8 => build_input::<i8>(&dev.device, &config, sink),
                 other => Err(format!("unsupported sample format {other:?}")),
             };
             match built {
@@ -545,9 +699,15 @@ impl AudioEngine {
                     self.shared.touch();
                     match stream.play() {
                         Ok(()) => {
-                            self.stream = Some(stream);
-                            if let Ok(id) = dev.device.id() {
-                                self.watcher = Some(PresenceWatcher::start(id, self.shared.clone()));
+                            self.stream = Some(LiveStream::Cpal(stream));
+                            let id = dev.device.id().ok();
+                            let api = id.as_ref().map_or("audio", |i| i.host().name());
+                            self.shared.set_details(format!("{api} · {} Hz · {} ch · {}", cfg.sample_rate(), cfg.channels(), cfg.sample_format()));
+                            // WASAPI reports unplugged devices through the stream itself.
+                            if !cfg!(windows) {
+                                if let Some(id) = id {
+                                    self.watcher = Some(PresenceWatcher::start(id, self.shared.clone()));
+                                }
                             }
                             return Ok(source);
                         }
@@ -578,9 +738,8 @@ impl AudioEngine {
 
     pub fn stop(&mut self) {
         self.watcher = None;
-        if let Some(stream) = self.stream.take() {
+        if let Some(LiveStream::Cpal(stream)) = self.stream.take() {
             let _ = stream.pause();
-            drop(stream);
         }
     }
 
@@ -636,8 +795,7 @@ where
         .build_input_stream(
             *config,
             move |data: &[T], info: &cpal::InputCallbackInfo| {
-                sink.shared.touch();
-                sink.shared.started.store(true, Ordering::Relaxed);
+                sink.shared.arrived();
                 // Not every backend reports xruns, so also detect gaps in the capture clock.
                 let capture = info.timestamp().capture;
                 if let Some(prev) = expected {
@@ -656,7 +814,7 @@ where
                     errors.overflow.fetch_add(1, Ordering::Relaxed);
                 }
                 cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied => {}
-                _ => errors.failed.store(true, Ordering::Relaxed),
+                _ => errors.fail(err.to_string()),
             },
             Some(OPEN_TIMEOUT),
         )

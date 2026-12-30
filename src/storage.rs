@@ -67,6 +67,8 @@ pub struct Settings {
     pub replay_retention: f64,
     pub ui_scale: f64,
     pub language: String,
+    pub input_boost: f64,
+    pub raw_input: bool,
 }
 
 impl Default for Settings {
@@ -96,6 +98,8 @@ impl Default for Settings {
             replay_retention: 300.0,
             ui_scale: 1.0,
             language: String::new(),
+            input_boost: 0.0,
+            raw_input: false,
         }
     }
 }

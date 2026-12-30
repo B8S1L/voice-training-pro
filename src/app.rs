@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::capture;
 use crate::audio::{self, AudioEngine, DeviceList, Health};
 use crate::dsp::{
     format_summary, midi_to_hz, AnalysisFrame, AnalysisWorker, DetectionParams, Intonation, PhraseTracker, SessionStats,
@@ -315,7 +316,22 @@ impl App {
         }
     }
 
+    pub fn set_raw_input(&mut self, on: bool) {
+        if self.engine.raw_input == on {
+            return;
+        }
+        self.engine.raw_input = on;
+        if self.engine.is_running() {
+            self.stop_listening();
+            self.start_listening();
+        }
+    }
+
     pub fn start_listening(&mut self) {
+        // A microphone plugged in after launch should work without a manual rescan.
+        if cfg!(windows) && self.input.is_none() {
+            self.populate_devices();
+        }
         let Some(dev) = self.input.and_then(|i| self.inputs.devices.get(i)).cloned() else {
             self.fail("Microphone unavailable", "No input device is selected.".into());
             return;
@@ -713,10 +729,17 @@ impl App {
         if !(f.gated || f.dbfs <= -70.0) {
             self.quiet_since = None;
             self.low_signal = None;
+        } else if let Some(hint) = self.engine.mic_level().hint() {
+            self.low_signal = Some(hint);
         } else {
             let since = *self.quiet_since.get_or_insert(t);
+            if matches!(self.low_signal, Some(capture::MIC_MUTED | capture::MIC_ZERO_VOLUME)) {
+                self.low_signal = None;
+            }
             if t - since > LOW_SIGNAL_SECONDS && self.low_signal.is_none() {
-                self.low_signal = Some(if f.dbfs <= -90.0 {
+                self.low_signal = Some(if f.dbfs <= -90.0 && cfg!(windows) {
+                    capture::MIC_SILENT_WINDOWS
+                } else if f.dbfs <= -90.0 {
                     "No input detected. Check that the right microphone is selected and unmuted."
                 } else {
                     "Input is very quiet. Move closer to the microphone or lower the noise gate in Settings."
@@ -787,9 +810,17 @@ impl App {
             return;
         }
         if self.engine.health() == Health::Disconnected {
+            let why = self.engine.last_error();
             self.stop_listening();
             self.health = Some((tr("● Microphone disconnected").into(), true));
             self.status = tr("The microphone stopped responding. Reconnect it and press Refresh.").into();
+            if let Some(why) = why {
+                if why == capture::MIC_BLOCKED || why == capture::MIC_BUSY {
+                    self.fail("Microphone error", why);
+                } else if why != capture::MIC_GONE {
+                    self.status = format!("{} ({why})", self.status);
+                }
+            }
             return;
         }
         let now = self.secs();
@@ -881,6 +912,8 @@ impl App {
             replay_retention: self.retention,
             ui_scale: self.ui_scale as f64,
             language: self.language.code().into(),
+            input_boost: self.engine.input_boost(),
+            raw_input: self.engine.raw_input,
         }
     }
 
@@ -924,6 +957,8 @@ impl App {
         self.custom_script = s.custom_script;
         self.harmonics.corrected = s.formant_correction;
         self.ignore_bleed = s.ignore_bleed;
+        self.engine.set_input_boost(s.input_boost);
+        self.engine.raw_input = s.raw_input;
         self.set_retention(s.replay_retention);
         self.ui_scale = (s.ui_scale as f32).clamp(0.75, 1.5);
     }
